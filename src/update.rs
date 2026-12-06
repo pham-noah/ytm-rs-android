@@ -67,7 +67,7 @@ const ALL_RELEASES: &str = "https://api.github.com/repos/pham-noah/ytm-rs-androi
 #[cfg(not(target_os = "android"))]
 const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
 #[cfg(target_os = "android")]
-const BY_TAG: &str = "https://api.github.com/repos/pham-noah/ytm-rs-android/releases/tags/v";
+const BY_TAG: &str = "https://api.github.com/repos/pham-noah/ytm-rs-android/releases/tags/android-v";
 #[cfg(not(target_os = "android"))]
 const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
 #[cfg(target_os = "android")]
@@ -125,7 +125,14 @@ pub fn build_version() -> String {
 }
 
 pub fn current_version() -> String {
-    std::env::var("YTM_UPDATE_AS").unwrap_or_else(|_| build_version())
+    if let Ok(version) = std::env::var("YTM_UPDATE_AS") {
+        return version;
+    }
+    // An APK is versioned by android/version.properties, not by the ytm-rs core it carries.
+    #[cfg(target_os = "android")]
+    return env!("YTM_ANDROID_VERSION").to_owned();
+    #[cfg(not(target_os = "android"))]
+    build_version()
 }
 
 /// Whether `version` is a nightly build's.
@@ -532,7 +539,7 @@ pub fn newer(a: &str, b: &str) -> bool {
         n => n.to_vec(),
     };
     let parse = |v: &str| {
-        let v = v.trim_start_matches('v');
+        let v = tag_version(v);
         match v.split_once(NIGHTLY) {
             Some((b, build)) => (base(b), Some(nums(build))),
             None => (base(v), None),
@@ -580,10 +587,17 @@ fn update_feed() -> Option<String> {
     None
 }
 
+/// A release tag's version. This fork tags its APKs `android-v<version>`, because the merged
+/// history already carries ytm-rs's own `v<version>` tags and a release at one of those names
+/// would shadow it.
+pub fn tag_version(tag: &str) -> &str {
+    tag.trim_start_matches("android-").trim_start_matches('v')
+}
+
 /// Whether `tag` is the one to install over `current`: newer, or on the stable channel,
 /// the stable release in place of a nightly build.
 fn wanted(tag: &str, current: &str, nightly: bool) -> bool {
-    newer(tag, current) || (!nightly && is_nightly(current) && !is_nightly(tag) && !tag.is_empty() && tag.trim_start_matches('v') != current)
+    newer(tag, current) || (!nightly && is_nightly(current) && !is_nightly(tag) && !tag.is_empty() && tag_version(tag) != current)
 }
 
 impl Updater {
@@ -715,14 +729,14 @@ impl Updater {
         };
         let tag = release["tag_name"].as_str().unwrap_or_default();
         if let Some(body) = release["body"].as_str() {
-            self.notes.lock().unwrap().insert(tag.trim_start_matches('v').to_owned(), Some(body.to_owned()));
+            self.notes.lock().unwrap().insert(tag_version(tag).to_owned(), Some(body.to_owned()));
         }
         let current = current_version();
         if !wanted(tag, &current, nightly) {
             log::info!("update: {current} is current (latest {tag}, {} channel)", if nightly { "nightly" } else { "stable" });
             return Ok(State::UpToDate);
         }
-        let version = tag.trim_start_matches('v').to_owned();
+        let version = tag_version(tag).to_owned();
         // A Flatpak downloads nothing, so it doesn't wait for an asset (and there's none
         // for every architecture it may run on): the link is to the release's page.
         if flatpak() {
@@ -1362,7 +1376,7 @@ name=io.github.grapedjuice.ytm-rs
                 n => n.to_vec(),
             };
             let parse = |v: &str| {
-                let v = v.trim_start_matches('v');
+                let v = tag_version(v);
                 match v.split_once(NIGHTLY) {
                     Some((b, build)) => (base(b), Some(nums(build))),
                     None => (base(v), None),
@@ -1392,7 +1406,7 @@ name=io.github.grapedjuice.ytm-rs
         }
 
         fn wanted(tag: &str, current: &str, nightly: bool) -> bool {
-            newer(tag, current) || (!nightly && is_nightly(current) && !is_nightly(tag) && !tag.is_empty() && tag.trim_start_matches('v') != current)
+            newer(tag, current) || (!nightly && is_nightly(current) && !is_nightly(tag) && !tag.is_empty() && tag_version(tag) != current)
         }
 
         fn update(feed: &serde_json::Value, current: &str, nightly: bool) -> Option<String> {

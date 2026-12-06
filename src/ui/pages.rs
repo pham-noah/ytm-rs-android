@@ -3779,6 +3779,16 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 _ => tr!("settings-version", version = crate::update::current_version()),
             }
         };
+        // Android installs in its own app; a refusal comes back as a record the app can
+        // read, and the status line is where it belongs.
+        #[cfg(target_os = "android")]
+        let status = match crate::android::last_install() {
+            Some((code, message)) if code != 0 => {
+                crate::android::forget_install();
+                tr!("settings-update-install-failed", error = message.trim().to_owned())
+            }
+            _ => status,
+        };
         let auto_desc = if crate::update::packaged() {
             tr!("settings-automatic-updates-desc-packaged")
         } else if cfg!(target_os = "android") {

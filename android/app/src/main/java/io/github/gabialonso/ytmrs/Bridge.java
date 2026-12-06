@@ -93,8 +93,10 @@ public final class Bridge {
      * than a file:// intent, so no FileProvider and no exposed path is involved.
      */
     public static void installApk(String path) {
-        main.post(() -> {
-            try {
+            main.post(() -> {
+                try {
+                    // What the last attempt answered is about a build this one replaces.
+                    new java.io.File(app.getFilesDir(), "install-result.txt").delete();
                 java.io.File apk = new java.io.File(path);
                 android.content.pm.PackageInstaller installer = app.getPackageManager().getPackageInstaller();
                 android.content.pm.PackageInstaller.SessionParams params =

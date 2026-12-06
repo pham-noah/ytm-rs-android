@@ -8489,7 +8489,7 @@ dependencies = [
 
 [[package]]
 name = "ytm-rs"
-version = "0.4.2"
+version = "0.4.1"
 dependencies = [
  "android_logger",
  "anyhow",

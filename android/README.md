@@ -58,7 +58,8 @@ headers, so a Windows build takes a hand:
 ## Releases
 
 The app's version is `version.properties`, which tracks the ytm-rs version in `Cargo.toml`;
-releases are tagged `v<versionName>` and carry one APK per ABI the app ships.
+releases are tagged `android-v<versionName>` — one APK per ABI the app ships — because the merged
+history already carries ytm-rs's own `v<versionName>` tags and a release would shadow one of them.
 Release builds are signed with the key `keystore.properties` names (`storeFile`,
 `storePassword`, `keyAlias`, `keyPassword`; not in git), or with the debug key without it.
 

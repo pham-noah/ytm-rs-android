@@ -18,6 +18,13 @@ public final class InstallReceiver extends BroadcastReceiver {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         android.util.Log.i("ytm-rs", "install: " + status + " " + message);
+        // The app reads this back and says so in Settings: a session that Android refuses
+        // otherwise ends with the app still running and no word about it.
+        try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(context.getFilesDir(), "install-result.txt"))) {
+            w.write(status + " " + (message == null ? "" : message));
+        } catch (java.io.IOException e) {
+            android.util.Log.e("ytm-rs", "install: could not record the result: " + e);
+        }
         // The installer asks with an intent of its own: it's the app's job to start it.
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent ask = intent.getParcelableExtra(Intent.EXTRA_INTENT);

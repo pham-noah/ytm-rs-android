@@ -4,6 +4,7 @@ fn main() {
     theme_covers();
     theme_presets();
     lastfm_key();
+    android_version();
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -33,6 +34,20 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   </application>
 </assembly>
 "#;
+
+// The Android app's own version, out of android/version.properties: the APK is versioned by
+// that file (Gradle reads it), so the updater must compare releases against the same number
+// rather than ytm-rs's, which is upstream's.
+fn android_version() {
+    let path = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("android/version.properties");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let name = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("versionName=").map(|v| v.trim().to_owned()))
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    println!("cargo:rustc-env=YTM_ANDROID_VERSION={name}");
+}
 
 // The Last.fm API key and secret, from YTM_LASTFM_API_KEY and YTM_LASTFM_API_SECRET
 // (GitHub secrets in release builds). They're XORed with random bytes made for this

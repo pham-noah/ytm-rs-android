@@ -92,6 +92,19 @@ pub fn call(method: &str, sig: &str, args: impl FnOnce(&mut JNIEnv) -> jni::erro
 
 /// Hand a downloaded APK to Android's package installer: it asks the user, and only a
 /// build signed with this app's key is accepted over it.
+/// What Android's installer last answered, as its `PackageInstaller` status and message:
+/// a failed install leaves the app running with nothing to show for it otherwise.
+pub fn last_install() -> Option<(i32, String)> {
+    let text = std::fs::read_to_string(data_dir().join("install-result.txt")).ok()?;
+    let (code, message) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
+    Some((code.parse().ok()?, message.to_owned()))
+}
+
+/// Forgets that answer, so the next attempt starts from silence.
+pub fn forget_install() {
+    let _ = std::fs::remove_file(data_dir().join("install-result.txt"));
+}
+
 pub fn install_apk(path: &std::path::Path) {
     let path = path.display().to_string();
     call("installApk", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &path)?]));
