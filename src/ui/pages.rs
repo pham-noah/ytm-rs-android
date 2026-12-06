@@ -3781,10 +3781,11 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         };
         // Android installs in its own app; a refusal comes back as a record the app can
         // read, and the status line is where it belongs.
+        // Kept until the next attempt clears it (Bridge drops it as one starts): reading it
+        // away on the first frame would flash the message for a single frame and no more.
         #[cfg(target_os = "android")]
         let status = match crate::android::last_install() {
             Some((code, message)) if code != 0 => {
-                crate::android::forget_install();
                 tr!("settings-update-install-failed", error = message.trim().to_owned())
             }
             _ => status,

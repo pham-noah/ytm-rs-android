@@ -100,11 +100,6 @@ pub fn last_install() -> Option<(i32, String)> {
     Some((code.parse().ok()?, message.to_owned()))
 }
 
-/// Forgets that answer, so the next attempt starts from silence.
-pub fn forget_install() {
-    let _ = std::fs::remove_file(data_dir().join("install-result.txt"));
-}
-
 pub fn install_apk(path: &std::path::Path) {
     let path = path.display().to_string();
     call("installApk", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &path)?]));
