@@ -4211,10 +4211,25 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
 }
 
 /// Paint `v` into `rect`, from the ICO entry that fits its size in physical pixels.
+/// A bundled app icon, drawn from a texture decoded here rather than through egui's
+/// image loaders: those need `egui_extras`' decoders registered and a PNG in the ICO
+/// entry, and on Android both can come up empty, leaving the sign-off with the loader's
+/// red warning triangle where the icon should be.
 fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
-    let px = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
-    let png = v.png(px);
-    egui::Image::from_bytes(format!("bytes://app-icon/{}-{}.png", v.id, png.len()), png).paint_at(ui, rect);
+    let px = (rect.width() * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+    let id = egui::Id::unique(("app-icon", v.id, px));
+    let tex = ui.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+        let img = v.rgba(px)?;
+        let size = [img.width() as usize, img.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+        let tex = ui.ctx().load_texture(format!("app-icon/{}/{}", v.id, px), image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+        Some(tex)
+    });
+    if let Some(tex) = tex {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(tex.id(), rect, uv, egui::Color32::WHITE);
+    }
 }
 
 /// The font setting: the theme's own, a bundled face, or one installed on this PC.

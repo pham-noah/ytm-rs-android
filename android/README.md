@@ -32,6 +32,29 @@ android/build.sh debug --install   # and adb install it
 The APK lands in `android/app/build/outputs/apk/<profile>/`. With more than one device
 connected, set `ANDROID_SERIAL` for `--install`.
 
+### Windows hosts
+
+The NDK ships no `libclang.dll` on Windows, and bindgen needs one that can see the NDK's
+headers, so a Windows build takes a hand:
+
+1. `LIBCLANG_PATH` to a libclang DLL of its own (a PyPI `libclang` wheel works: it has
+   `clang/native/libclang.dll`).
+2. That libclang looks for its resource dir *relative to the build's working directory*
+   (`lib/clang/<its version>/include`), which is the crate's own directory, so copy the
+   NDK's headers there, sysroot and per-ABI ones included:
+   ```sh
+   d=~/.cargo/registry/src/*/rquickjs-sys-0.14.0/lib/clang/18/include
+   cp -r $NDK/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/. $d/
+   cp -r $NDK/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/include/. $d/
+   cp -r $NDK/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/include/x86_64-linux-android/. $d/
+   ```
+3. `cargo build --target x86_64-linux-android --lib` with `CC_x86_64_linux_android`,
+   `AR_x86_64_linux_android` and `CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER` pointing into
+   the NDK's `toolchains/llvm/prebuilt/windows-x86_64/bin`, then `llvm-strip.exe` the
+   library into `app/src/main/jniLibs/<abi>/` and run `./gradlew assembleDebug`.
+   `cargo ndk` panics on a Windows host here (its own header detection), so the plain
+   `cargo build` is the path that works.
+
 ## Releases
 
 The app's version is `version.properties`; releases are tagged `android-v<versionName>`.
