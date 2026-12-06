@@ -87,6 +87,42 @@ public final class Bridge {
         main.post(() -> Turnstile.start(app, url));
     }
 
+    /**
+     * Hand a downloaded APK to the system installer, which asks the user and then
+     * replaces this app (only a build signed with its key is accepted). A session rather
+     * than a file:// intent, so no FileProvider and no exposed path is involved.
+     */
+    public static void installApk(String path) {
+        main.post(() -> {
+            try {
+                java.io.File apk = new java.io.File(path);
+                android.content.pm.PackageInstaller installer = app.getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams params =
+                        new android.content.pm.PackageInstaller.SessionParams(
+                                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int id = installer.createSession(params);
+                try (android.content.pm.PackageInstaller.Session session = installer.openSession(id)) {
+                    try (java.io.OutputStream out = session.openWrite("base.apk", 0, apk.length());
+                         java.io.FileInputStream in = new java.io.FileInputStream(apk)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    Intent result = new Intent(InstallReceiver.ACTION)
+                            .setPackage(app.getPackageName());
+                    android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(
+                            app, 0, result, android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                                    | android.app.PendingIntent.FLAG_MUTABLE);
+                    session.commit(pending.getIntentSender());
+                }
+                android.util.Log.i("ytm-rs", "install: session " + id + " committed for " + path);
+            } catch (Exception e) {
+                android.util.Log.e("ytm-rs", "install: " + e, e);
+            }
+        });
+    }
+
     /** Put text on the clipboard (Android says so itself). */
     public static void copyText(String text) {
         main.post(() -> app.getSystemService(android.content.ClipboardManager.class)

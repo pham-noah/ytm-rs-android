@@ -411,7 +411,18 @@ impl App {
     }
 
     /// Close the app so the downloaded update installs, then relaunch it.
+    #[cfg_attr(target_os = "android", allow(unreachable_code))]
     pub(super) fn restart_to_update(&mut self, ctx: &egui::Context) {
+        // Android has nothing to restart: the downloaded APK goes to the system
+        // installer, which replaces this app itself.
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            if let Some(u) = &self.updater {
+                u.install(false);
+            }
+            return;
+        }
         self.restart_for_update = true;
         self.quit(ctx);
     }

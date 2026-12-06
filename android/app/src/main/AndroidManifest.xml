@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The CPU and Wi-Fi stay up between songs with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Updates: a downloaded APK goes to the system installer (see Bridge.installApk). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="ytm-rs"
@@ -35,6 +37,15 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:label="Sign in to YouTube Music" />
+
+        <!-- The installer's answer to a session commit (Bridge.installApk). -->
+        <receiver
+            android:name=".InstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.gabialonso.ytmrs.INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".PlaybackService"

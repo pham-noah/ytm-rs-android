@@ -61,6 +61,28 @@ The app's version is `version.properties`; releases are tagged `android-v<versio
 Release builds are signed with the key `keystore.properties` names (`storeFile`,
 `storePassword`, `keyAlias`, `keyPassword`; not in git), or with the debug key without it.
 
+## Updates
+
+Settings → About reads releases from this fork (`pham-noah/ytm-rs-android`), not from
+upstream's desktop installers, and installs the APK itself:
+
+- the asset it takes is the `.apk` for the phone's ABI (arm64-v8a, else x86_64), or the
+  first `.apk` in the release if neither is named;
+- the download streams into the app's `files/updates` and is checked against the release's
+  size and `sha256` digest before anything is offered;
+- "Install update" hands the APK to Android's own installer through a `PackageInstaller`
+  session — no FileProvider, no exposed path — and the system asks before replacing the
+  app. Only a build signed with the same key is accepted, so a debug build can't overwrite
+  a release one;
+- the first time, Android sends the user to "Install unknown apps" for the app
+  (`REQUEST_INSTALL_PACKAGES`); after that the prompt is a single "Do you want to update
+  this app?".
+
+To try a release before publishing it, put a URL to a release list in
+`files/update-feed.txt` (the desktop uses `YTM_UPDATE_FEED`, a phone has no environment
+to set). `adb shell run-as io.github.gabialonso.ytmrs` can write that file on a debug
+build; a debug manifest also allows plain http for such a feed, release builds don't.
+
 ## Limits
 
 - Swiping the app away from Recents ends it, music included: winit can make only one

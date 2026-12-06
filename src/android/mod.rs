@@ -90,6 +90,13 @@ pub fn call(method: &str, sig: &str, args: impl FnOnce(&mut JNIEnv) -> jni::erro
     });
 }
 
+/// Hand a downloaded APK to Android's package installer: it asks the user, and only a
+/// build signed with this app's key is accepted over it.
+pub fn install_apk(path: &std::path::Path) {
+    let path = path.display().to_string();
+    call("installApk", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &path)?]));
+}
+
 /// A Java string argument for [`call`].
 pub fn jstr(env: &mut JNIEnv, s: &str) -> jni::errors::Result<jni::objects::JValueOwned<'static>> {
     let s = env.new_string(s)?;

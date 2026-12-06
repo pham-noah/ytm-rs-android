@@ -60,8 +60,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
+/// The Android port publishes APKs from its own repo, so that's where it reads releases
+/// from; the desktop app reads upstream's installers.
+#[cfg(target_os = "android")]
+const ALL_RELEASES: &str = "https://api.github.com/repos/pham-noah/ytm-rs-android/releases";
+#[cfg(not(target_os = "android"))]
 const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
+#[cfg(target_os = "android")]
+const BY_TAG: &str = "https://api.github.com/repos/pham-noah/ytm-rs-android/releases/tags/v";
+#[cfg(not(target_os = "android"))]
 const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
+#[cfg(target_os = "android")]
+pub const RELEASES: &str = "https://github.com/pham-noah/ytm-rs-android/releases";
+#[cfg(not(target_os = "android"))]
 pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
@@ -127,6 +138,11 @@ pub fn is_nightly(version: &str) -> bool {
 /// an app bundle that isn't the portable one, so it's safe to update in place.
 pub fn installed() -> bool {
     if std::env::var_os("YTM_UPDATE_FORCE").is_some() {
+        return true;
+    }
+    // On Android the running app *is* the installed APK: there's no portable or
+    // unpacked copy to tell apart, and the system installer replaces it in place.
+    if cfg!(target_os = "android") {
         return true;
     }
     let Ok(exe) = std::env::current_exe() else { return false };
@@ -313,6 +329,37 @@ fn asset_name(version: &str) -> String {
         (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
     };
     if portable { format!("ytm-rs-portable-{version}{suffix}.zip") } else { format!("ytm-rs-setup-{version}{suffix}.{setup}") }
+}
+
+/// The file to install out of a release's assets, and its name.
+#[cfg(not(target_os = "android"))]
+fn find_asset<'a>(release: &'a serde_json::Value, version: &str) -> Option<(String, &'a serde_json::Value)> {
+    let want = asset_name(version);
+    let asset = release["assets"].as_array()?.iter().find(|x| x["name"] == want.as_str())?;
+    Some((want, asset))
+}
+
+/// An APK, out of a release that carries one per ABI: this phone's, else the first one
+/// there is (a release published before every ABI was built still updates someone).
+#[cfg(target_os = "android")]
+fn find_asset<'a>(release: &'a serde_json::Value, _version: &str) -> Option<(String, &'a serde_json::Value)> {
+    let abi = if cfg!(target_arch = "aarch64") { "arm64-v8a" } else { "x86_64" };
+    let assets = release["assets"].as_array()?;
+    let apk = |a: &serde_json::Value| a["name"].as_str().filter(|n| n.ends_with(".apk")).map(str::to_owned);
+    let pick = assets
+        .iter()
+        .find(|a| apk(a).is_some_and(|n| n.contains(abi)))
+        .or_else(|| assets.iter().find(|a| apk(a).is_some()))?;
+    Some((apk(pick)?, pick))
+}
+
+/// What a release that has nothing to install is missing, for the log.
+fn missing_note(version: &str) -> String {
+    if cfg!(target_os = "android") {
+        "for this phone yet (no APK)".to_owned()
+    } else {
+        format!("yet ({})", asset_name(version))
+    }
 }
 
 /// The portable build's folder: the download ships a `portable.txt` beside the exe
@@ -516,6 +563,22 @@ fn pick_release(feed: serde_json::Value, nightly: bool) -> Option<serde_json::Va
         .reduce(|best, r| if newer(&tag(&r), &tag(&best)) { r } else { best })
 }
 
+/// A release list to read instead of GitHub's, to try one before it's published:
+/// `YTM_UPDATE_FEED` on the desktop, and on Android an `update-feed.txt` in the app's data
+/// folder (a phone has no environment to set).
+fn update_feed() -> Option<String> {
+    if let Ok(feed) = std::env::var("YTM_UPDATE_FEED") {
+        let feed = feed.trim().to_owned();
+        return (!feed.is_empty()).then_some(feed);
+    }
+    #[cfg(target_os = "android")]
+    if let Ok(feed) = std::fs::read_to_string(crate::android::data_dir().join("update-feed.txt")) {
+        let feed = feed.trim().to_owned();
+        return (!feed.is_empty()).then_some(feed);
+    }
+    None
+}
+
 /// Whether `tag` is the one to install over `current`: newer, or on the stable channel,
 /// the stable release in place of a nightly build.
 fn wanted(tag: &str, current: &str, nightly: bool) -> bool {
@@ -638,9 +701,17 @@ impl Updater {
         let http = client()?;
         // The list, on stable too: GitHub's latest release is the one copies before 2.0.3
         // read, so it can stay the 2.0.3 that brings 2.0.2 back to 0.x while 0.x goes on.
-        let feed = std::env::var("YTM_UPDATE_FEED").unwrap_or_else(|_| format!("{ALL_RELEASES}?per_page=30"));
+        let feed = update_feed().unwrap_or_else(|| format!("{ALL_RELEASES}?per_page=30"));
         let feed: serde_json::Value = github_api(&http, &feed).await?.json().await?;
-        let release = pick_release(feed, nightly).ok_or_else(|| anyhow::anyhow!("no releases found"))?;
+        let Some(release) = pick_release(feed, nightly) else {
+            // The port has no releases published yet: nothing to update to, and not a
+            // failure the app should shout about.
+            if cfg!(target_os = "android") {
+                log::info!("update: no releases published yet");
+                return Ok(State::UpToDate);
+            }
+            anyhow::bail!("no releases found");
+        };
         let tag = release["tag_name"].as_str().unwrap_or_default();
         if let Some(body) = release["body"].as_str() {
             self.notes.lock().unwrap().insert(tag.trim_start_matches('v').to_owned(), Some(body.to_owned()));
@@ -658,11 +729,10 @@ impl Updater {
             return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
         }
         let portable = portable_dir().is_some();
-        let want = asset_name(&version);
         // A release published before its installer was built: nothing to install
         // yet, so this isn't an error. The next check picks it up.
-        let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == want.as_str())) else {
-            log::info!("update: release {tag} has no {want} yet");
+        let Some((want, asset)) = find_asset(&release, &version) else {
+            log::info!("update: release {tag} has nothing to install {}", missing_note(&version));
             return Ok(State::UpToDate);
         };
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
@@ -719,6 +789,12 @@ impl Updater {
                 }
             }
         }
+        // An APK is handed to Android's installer as it is: nothing to unpack, and the
+        // install is the system's own prompt.
+        if cfg!(target_os = "android") {
+            log::info!("update: {version} ready at {}", path.display());
+            return Ok(State::Ready { version, installer: path });
+        }
         let unpacked = self.dir.join(format!("ytm-rs-{version}"));
         let ready = if cfg!(target_os = "macos") && !portable {
             open_dmg(&path, &unpacked)?
@@ -736,8 +812,18 @@ impl Updater {
 
     /// Run the downloaded installer silently once this process has exited, then
     /// (if `relaunch`) start the updated app.
+    #[cfg_attr(target_os = "android", allow(unreachable_code))]
     pub fn install(&self, relaunch: bool) {
         let State::Ready { installer, .. } = self.state() else { return };
+        // Android replaces the app itself, after asking: the APK goes to the system's
+        // installer (same signature only, so a debug build can't overwrite a release one).
+        #[cfg(target_os = "android")]
+        {
+            let _ = relaunch;
+            log::info!("update: installing {}", installer.display());
+            crate::android::install_apk(&installer);
+            return;
+        }
         // An AppImage's binary is in its image, gone once it exits: the image file is
         // what's replaced and started again.
         let exe = appimage_file().unwrap_or_else(|| std::env::current_exe().unwrap_or_default());

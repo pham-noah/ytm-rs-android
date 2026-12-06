@@ -3763,7 +3763,13 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 Some(State::Checking) => tr!("settings-checking-for-updates").to_owned(),
                 Some(State::UpToDate) => tr!("settings-up-to-date", version = crate::update::current_version()),
                 Some(State::Downloading { version, percent }) => tr!("settings-update-downloading", version = version.as_str(), percent = *percent),
-                Some(State::Ready { version, .. }) => tr!("settings-update-ready", version = version.as_str()),
+                Some(State::Ready { version, .. }) => {
+                    if cfg!(target_os = "android") {
+                        tr!("settings-update-ready-android", version = version.as_str())
+                    } else {
+                        tr!("settings-update-ready", version = version.as_str())
+                    }
+                }
                 Some(State::Available { version, .. }) => tr!("settings-update-available", version = version.as_str(), step = crate::update::package_step()),
                 Some(State::RateLimited { until }) => {
                     let secs = until.saturating_duration_since(std::time::Instant::now()).as_secs();
@@ -3775,6 +3781,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         };
         let auto_desc = if crate::update::packaged() {
             tr!("settings-automatic-updates-desc-packaged")
+        } else if cfg!(target_os = "android") {
+            tr!("settings-automatic-updates-desc-android")
         } else {
             tr!("settings-automatic-updates-desc")
         };
@@ -3782,8 +3790,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             ui.add_enabled_ui(installed, |ui| toggle(ui, &mut app.auto_update, tr!("settings-automatic-updates")));
         });
         divider(ui);
-        // A Flatpak gets whichever version Flatpak gives it: there's no channel to pick.
-        if !crate::update::flatpak() {
+        // A Flatpak gets whichever version Flatpak gives it, and the port an APK per
+        // release rather than a nightly: neither has a channel to pick.
+        if !crate::update::flatpak() && !cfg!(target_os = "android") {
             let desc = tr!("extra-channel-release-desc");
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
                 ui.add_enabled_ui(installed, |ui| {
@@ -3806,7 +3815,10 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 return;
             }
             match &state {
-                Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
+                Some(State::Ready { .. }) => {
+                    let label = if cfg!(target_os = "android") { tr!("settings-install-update") } else { tr!("settings-restart-to-update") };
+                    restart = pill(ui, label, Some(icon::SPARKLES), true).clicked();
+                }
                 // A Flatpak has nothing to download: Flatpak updates it.
                 Some(State::Available { url, .. }) if !crate::update::flatpak() => {
                     if pill(ui, tr!("settings-download"), Some(icon::SPARKLES), true).clicked() {

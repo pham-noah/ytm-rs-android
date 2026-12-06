@@ -459,7 +459,6 @@ pub(super) fn hidden_setting(title: &str) -> bool {
         [
             crate::tr!("settings-window"),
             crate::tr!("settings-app-icon"),
-            crate::tr!("settings-updates"),
             crate::tr!("settings-downloads"),
             crate::tr!("settings-keyboard-shortcuts"),
             crate::tr!("settings-connections"),
