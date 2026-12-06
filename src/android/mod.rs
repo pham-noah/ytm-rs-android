@@ -144,7 +144,7 @@ pub fn android_main(app: AndroidApp) {
 fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> {
     let ctx = cc.egui_ctx.clone();
     crate::theme::install_style(&ctx);
-    crate::theme::install_fonts(&ctx, "inter");
+    crate::theme::install_fonts(&ctx, "inter", &[]);
 
     let _ = CTX.set(ctx.clone());
     let wake = || {
@@ -158,10 +158,12 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
     // other player (the slider shows only with the phone held sideways).
     let volume = 1.0f32;
     let log_volume = cc.storage.and_then(|s| s.get_string("log_volume")).as_deref().is_none_or(|v| v == "1");
+    // The language the listener picked, or the phone's own (the system locale).
+    let language = cc.storage.and_then(|s| s.get_string("language")).filter(|l| !l.is_empty());
 
     let (audio_tx, audio_rx) = unbounded();
     // The phone picks the output (speaker, headphones, Bluetooth) itself.
-    let audio = crate::audio::spawn(volume, log_volume, None, audio_tx, wake);
+    let audio = crate::audio::spawn(volume, log_volume, crate::destination::Destination::default(), audio_tx, wake);
 
     let (resp_tx, resp_rx) = unbounded();
     let backend = crate::backend::Backend::new(data_dir(), resp_tx, audio.clone(), Arc::new(wake))?;
@@ -173,12 +175,12 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
     crate::media::set_status(audio.status.clone());
     // Keep a handle so `Bridge.onClosing` can stop playback before the process dies.
     let _ = AUDIO.set(audio.clone());
-    let media = crate::media::Media::new(None, media_tx, wake);
+    let media = crate::media::Media::new(None, media_tx, crate::media::Direct::new(audio.clone()), wake);
 
     let bg = cc.gl.as_ref().and_then(|gl| crate::shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok());
 
     let status = audio.status.clone();
-    let app = crate::ui::App::new(backend, audio, crate::ui::Channels { resp_rx, audio_rx, media_rx }, media, bg, cc.storage);
+    let app = crate::ui::App::new(backend, audio, crate::ui::Channels { resp_rx, audio_rx, media_rx }, media, bg, cc.storage, language);
     let shell = Shell { app: Arc::new(Mutex::new(app)), clock: Arc::new(Mutex::new((0.0, Instant::now()))) };
     background::spawn(shell.app.clone(), shell.clock.clone(), ctx, status);
     let _ = APP.set(shell.app.clone());
@@ -254,7 +256,10 @@ impl eframe::App for Shell {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onBack(_env: JNIEnv, _class: JClass) -> jni::sys::jboolean {
     let Some(app) = APP.get() else { return 0 };
-    let handled = app.lock().unwrap().phone_back();
+    let handled = match CTX.get() {
+        Some(c) => app.lock().unwrap().phone_back(c),
+        None => false,
+    };
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }
@@ -330,7 +335,7 @@ mod background {
                     let (t, at) = *clock.lock().unwrap();
                     t + at.elapsed().as_secs_f64()
                 };
-                app.lock().unwrap().tick(&ctx, now);
+                app.lock().unwrap().tick(&ctx, now, None);
             })
             .expect("a thread for the background player");
     }

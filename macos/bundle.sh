@@ -12,16 +12,18 @@ out=$3
 kind=$4
 [ -n "$bin" ] && [ -n "$version" ] && [ -n "$out" ] || { echo "usage: $0 <binary> <version> <out dir>"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-icon="$here/../assets/icon/icon.png"
+icon="$here/../assets/icon/icon-macos.png"
 app="$out/ytm-rs.app"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/ytm-rs"
 chmod 755 "$app/Contents/MacOS/ytm-rs"
-sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+# macOS wants numbers only: a nightly (0.2.34-nightly.20261110) shows as its base version.
+sed "s/@VERSION@/${version%%-*}/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 
-# The Dock and Finder icon, at each size iconutil takes up to the 256 px source.
+# The Dock and Finder icon, at each size iconutil takes up to the 256 px source. icon-macos.png is
+# the classic icon shrunk to sit among the Dock's other icons, like the one src/appicon.rs draws.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 set=$tmp/ytm-rs.iconset

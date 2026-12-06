@@ -5,11 +5,13 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::backend::Collection;
+use crate::backend::{Collection, PlaylistSort};
 use crate::model::Track;
 
 /// Liked Music's playlist id.
 pub const LIKED_MUSIC: &str = "LM";
+/// Library › Songs: every song saved to the library, kept as a list like Liked Music.
+pub const LIBRARY_SONGS: &str = crate::ytm::LIBRARY_SONGS;
 
 /// Going back to a kept album or playlist reloads it when it's older than this. Edits
 /// made here show at once anyway, and a Spotify transfer reloads Liked Music when done.
@@ -19,13 +21,49 @@ const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
 /// still loading and Liked Music aren't the ones dropped.
 const KEEP_OPENED: usize = 8;
 
+/// A row taken out of a list here, to put back with an Undo: where it was, its song and
+/// entry, and the nearest entry above it (`None`: none was).
+pub struct Taken {
+    at: usize,
+    pub track: Track,
+    pub set_id: Option<String>,
+    below: Option<String>,
+}
+
+impl Taken {
+    /// A song taken out of a list that isn't kept here, by the song: put back, it goes last.
+    pub fn song(track: Track) -> Self {
+        Taken { at: usize::MAX, track, set_id: None, below: None }
+    }
+}
+
+/// Rows `rows` (sorted) of `c`, about to be taken out.
+pub fn taken(c: &Collection, rows: &[usize]) -> Vec<Taken> {
+    rows.iter()
+        .map(|&r| Taken {
+            at: r,
+            track: c.tracks[r].clone(),
+            set_id: c.set_ids.get(r).cloned().flatten(),
+            // Taken too or not: those are put back first.
+            below: c.set_ids[..r.min(c.set_ids.len())].iter().rev().find_map(Clone::clone),
+        })
+        .collect()
+}
+
+/// Likes taken away here, to put back with an Undo: their rows in Liked Music, and
+/// their edits from before.
+pub struct Unliked {
+    rows: Vec<Taken>,
+    was: Vec<(String, Option<LikeEdit>)>,
+}
+
 /// An album or playlist page kept for going back to.
 pub struct Opened {
     pub c: Collection,
     /// The load it came from; only that load's next pages are added.
     pub load: u64,
-    /// When that load came in.
-    at: Instant,
+    /// When that load came in; `None` once it's outdated (Settings › Song info changed).
+    at: Option<Instant>,
     /// All of it came. A load that failed partway keeps what came, which isn't the whole
     /// playlist: "the end" of it isn't the playlist's.
     pub complete: bool,
@@ -86,6 +124,8 @@ pub struct Page {
     /// The songs left after the edits made here: they go to the queue too when it's
     /// filling from this load.
     pub tracks: Vec<Track>,
+    /// Each one's playlist entry id (`setVideoId`), as `Collection::set_ids`.
+    pub set_ids: Vec<Option<String>>,
     /// They were added to the kept copy (one being replaced takes them when complete).
     pub kept: bool,
     pub done: Option<Done>,
@@ -166,6 +206,11 @@ impl Lists {
         self.move_ids
     }
 
+    /// Moves of it are still being told to YouTube Music: a load of it waits for them.
+    pub fn moving(&self, id: &str) -> bool {
+        self.moves.get(id).is_some_and(|m| m.last_sent.elapsed() < MOVE_UNANSWERED)
+    }
+
     /// This move's answer is still awaited.
     pub fn awaiting_move(&self, id: &str, move_id: u64) -> bool {
         self.moves.get(id).is_some_and(|m| m.pending.contains(&move_id))
@@ -190,7 +235,7 @@ impl Lists {
     /// Opening an album or playlist page: loaded unless a copy from the last few minutes is kept.
     pub fn visit(&mut self, id: &str, album: bool, now: Instant) -> Option<Start> {
         // One that didn't all come in is tried again right away.
-        match self.get(id).filter(|o| o.complete).map(|o| now.saturating_duration_since(o.at)) {
+        match self.get(id).filter(|o| o.complete).and_then(|o| o.at).map(|at| now.saturating_duration_since(at)) {
             Some(age) if age <= REFRESH_EVERY => {
                 log::debug!("list {id}: kept copy is {age:?} old, not reloading");
                 None
@@ -213,7 +258,7 @@ impl Lists {
         }
         let id = c.id.clone();
         log::debug!("list {id}: load {load} in, {sent} songs sent, {} after local edits, more={more}", c.tracks.len());
-        let at = Instant::now();
+        let at = Some(Instant::now());
         let complete = !more;
         match self.opened.iter_mut().find(|o| o.c.id == id) {
             Some(o) => *o = Opened { c, load, at, complete },
@@ -240,14 +285,16 @@ impl Lists {
             Some(o) => {
                 // Liked Music has each song once; one liked here meanwhile is at its top already.
                 if id == LIKED_MUSIC {
-                    (tracks, set_ids) = tracks.into_iter().zip(set_ids).filter(|(t, _)| !o.c.tracks.iter().any(|x| x.id == t.id)).unzip();
+                    let have: HashSet<&str> = o.c.tracks.iter().map(|x| x.id.as_str()).collect();
+                    (tracks, set_ids) = tracks.into_iter().zip(set_ids).filter(|(t, _)| !have.contains(t.id.as_str())).unzip();
                 }
                 o.c.tracks.extend(tracks.iter().cloned());
-                o.c.set_ids.extend(set_ids);
+                o.c.set_ids.extend(set_ids.iter().cloned());
                 o.complete = !more;
                 if !more {
                     // They go to a queue filling from this load too.
                     tracks.extend(edits.complete_load(&mut o.c));
+                    set_ids.resize(tracks.len(), None);
                 }
                 log::debug!("list {id}: load {load} page, {sent} sent, {} added, {} total, more={more}", tracks.len(), o.c.tracks.len());
                 true
@@ -258,7 +305,7 @@ impl Lists {
             }
         };
         let done = if more { None } else { self.done(id, keep) };
-        Some(Page { tracks, kept, done })
+        Some(Page { tracks, set_ids, kept, done })
     }
 
     /// A load failed partway: its copy isn't all of the playlist, even though it ended.
@@ -312,6 +359,56 @@ impl Lists {
         }
     }
 
+    /// Rows taken out of `list` here that stay after all (an Undo, before YouTube Music
+    /// was told): loads list them again, and the kept copy has them back below the entry
+    /// each was below, or failing that where it was.
+    pub fn put_back(&mut self, list: &str, rows: Vec<Taken>) {
+        if let Some((gone, _)) = self.edits.removals.get_mut(list) {
+            for s in rows.iter().filter_map(|t| t.set_id.as_ref()) {
+                gone.remove(s);
+            }
+            if gone.is_empty() {
+                self.edits.removals.remove(list);
+            }
+        }
+        let Some(c) = self.collection_mut(list) else { return };
+        for t in rows {
+            // Already back, from a load since.
+            let same = |(x, s): (&Track, &Option<String>)| if t.set_id.is_some() { *s == t.set_id } else { x.id == t.track.id };
+            if c.tracks.iter().zip(&c.set_ids).any(same) {
+                continue;
+            }
+            let i = t.below.as_ref().and_then(|b| c.set_ids.iter().position(|s| s.as_ref() == Some(b))).map_or(t.at, |i| i + 1).min(c.tracks.len());
+            c.tracks.insert(i, t.track);
+            c.set_ids.insert(i.min(c.set_ids.len()), t.set_id);
+            c.count = c.count.map(|n| n + 1);
+        }
+    }
+
+    /// Likes about to be taken away here: their rows in Liked Music as kept, and their
+    /// edits, to put back with an Undo.
+    pub fn unliking(&self, tracks: &[Track]) -> Unliked {
+        let rows = self.get(LIKED_MUSIC).map_or_else(Vec::new, |o| {
+            let mut at: Vec<usize> = tracks.iter().filter_map(|t| o.c.tracks.iter().position(|x| x.id == t.id)).collect();
+            at.sort_unstable();
+            taken(&o.c, &at)
+        });
+        Unliked { rows, was: tracks.iter().map(|t| (t.id.clone(), self.edits.likes.get(&t.id).cloned())).collect() }
+    }
+
+    /// Likes taken away here that stay after all (an Undo, before YouTube Music was told):
+    /// their edits as they were (a like made here a moment before stays one), and their
+    /// rows back in Liked Music as kept.
+    pub fn unlike_undone(&mut self, u: Unliked) {
+        for (id, was) in u.was {
+            match was {
+                Some(e) => self.edits.likes.insert(id, e),
+                None => self.edits.likes.remove(&id),
+            };
+        }
+        self.put_back(LIKED_MUSIC, u.rows);
+    }
+
     /// Songs added here show at once at the end of the playlist as kept, and in loads that
     /// don't list them yet.
     pub fn added(&mut self, playlist: &str, tracks: &[Track]) {
@@ -343,6 +440,11 @@ impl Lists {
         self.moves.remove(id);
     }
 
+    /// Settings › Song info changed: each kept copy is loaded again, in the new language, when it's next opened.
+    pub fn outdate(&mut self) {
+        self.opened.iter_mut().for_each(|o| o.at = None);
+    }
+
     /// Another account: everything goes but the edits.
     pub fn clear(&mut self) {
         self.opened.clear();
@@ -361,13 +463,15 @@ const LIKE_UNANSWERED: Duration = Duration::from_secs(600);
 #[derive(Default)]
 pub struct RecentEdits {
     /// Song: liked or not, the song when known (to put back a like the list lacks yet), and when.
-    likes: HashMap<String, (bool, Option<Track>, EditAge)>,
+    likes: HashMap<String, LikeEdit>,
     /// Playlist: the entries (`setVideoId`s) taken out of it, and when.
     removals: HashMap<String, (HashSet<String>, EditAge)>,
     /// Playlist: the songs added to it, each with when, and how many of its adds are
     /// still unanswered (each add is answered on its own).
     adds: HashMap<String, Vec<(Track, EditAge, u32)>>,
 }
+
+type LikeEdit = (bool, Option<Track>, EditAge);
 
 #[derive(Clone, Copy)]
 struct EditAge {
@@ -400,15 +504,20 @@ impl RecentEdits {
             }
         }
         for id in refused {
-            self.likes.remove(id);
+            self.forget_like_edit(id);
         }
+    }
+
+    pub fn forget_like_edit(&mut self, id: &str) {
+        self.likes.remove(id);
     }
 
     /// `(videoId, setVideoId)` entries taken out of a playlist. A song added here lately
     /// and taken out again isn't put back.
     pub fn remove(&mut self, playlist: &str, items: &[(String, String)]) {
         let (set, age) = self.removals.entry(playlist.to_owned()).or_insert_with(|| (HashSet::new(), EditAge::new()));
-        set.extend(items.iter().map(|(_, s)| s.clone()));
+        // A song taken out by the song (no setVideoId) has no row to hide.
+        set.extend(items.iter().filter(|(_, s)| !s.is_empty()).map(|(_, s)| s.clone()));
         *age = EditAge::new();
         if let Some(added) = self.adds.get_mut(playlist) {
             added.retain(|(t, ..)| !items.iter().any(|(v, _)| *v == t.id));
@@ -419,6 +528,11 @@ impl RecentEdits {
         if let Some((_, age)) = self.removals.get_mut(playlist) {
             age.confirmed = Some(Instant::now());
         }
+    }
+
+    /// YouTube Music refused a removal from this playlist: what it lists stands.
+    pub fn removal_failed(&mut self, playlist: &str) {
+        self.removals.remove(playlist);
     }
 
     fn add(&mut self, playlist: &str, tracks: &[Track]) {
@@ -548,14 +662,86 @@ impl RecentEdits {
     }
 }
 
+/// How many times a sorted playlist loads again for its new order, after the load right
+/// after YouTube Music took it; each waits [`SORT_WAIT`] longer than the last.
+const SORT_TRIES: u32 = 4;
+const SORT_WAIT: f64 = 2.0;
+
+/// One of YouTube Music's sorts asked of your own playlist, until the playlist loads in
+/// that order. Its answer comes before its reads have caught up: a load right after it
+/// can still bring the old order (with the old one ticked), so it loads again a little
+/// later, a few times at most.
+pub struct SortWait {
+    /// What was sent: the order that's ticked once it's in.
+    actions: serde_json::Value,
+    /// YouTube Music took it; the loads from then on are looked at.
+    taken: bool,
+    /// Loads asked for since, after the first.
+    tries: u32,
+    /// When to load it again; `None` while a load is awaited.
+    due: Option<f64>,
+}
+
+impl SortWait {
+    pub fn new(actions: serde_json::Value) -> Self {
+        Self { actions, taken: false, tries: 0, due: None }
+    }
+
+    /// YouTube Music took the sort; the playlist is loading again.
+    pub fn taken(&mut self) {
+        self.taken = true;
+    }
+
+    /// The playlist's first page came in, with its sorts: true when it's in the order
+    /// asked for, or when it's been tried enough (it stays as YouTube Music lists it).
+    /// Otherwise it's to load again at [`Self::due`].
+    pub fn arrived(&mut self, sorts: &[PlaylistSort], now: f64) -> bool {
+        if !self.taken {
+            return false;
+        }
+        if sorts.iter().any(|s| s.on && s.actions == self.actions) {
+            return true;
+        }
+        // Another load meanwhile (going back to it) leaves the one waiting as it was.
+        if self.due.is_some() {
+            return false;
+        }
+        if self.tries >= SORT_TRIES {
+            return true;
+        }
+        self.tries += 1;
+        self.due = Some(now + SORT_WAIT * self.tries as f64);
+        false
+    }
+
+    /// Taken, and a load of it is awaited, not waiting to load again.
+    pub fn awaiting(&self) -> bool {
+        self.taken && self.due.is_none()
+    }
+
+    /// When it's to load again, if it's waiting to.
+    pub fn due(&self) -> Option<f64> {
+        self.due
+    }
+
+    /// It's time (`now`) to load it again: true once, and it awaits that load.
+    pub fn take_due(&mut self, now: f64) -> bool {
+        let ready = self.due.is_some_and(|d| now >= d);
+        if ready {
+            self.due = None;
+        }
+        ready
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Arrival, Collection, Done, LIKED_MUSIC, Lists, RecentEdits, Start, Track};
+    use super::{Arrival, Collection, Done, LIKED_MUSIC, Lists, PlaylistSort, RecentEdits, SORT_TRIES, SortWait, Start, Track, taken};
 
     fn track(id: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artists: vec![], album: None, duration: None, thumbs: vec![], track_nr: None, plays: None, music_video: false }
+        Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
     }
 
     fn collection(id: &str, songs: &[&str]) -> Collection {
@@ -563,6 +749,7 @@ mod tests {
             id: id.into(),
             is_album: false,
             save_id: None,
+            mix: None,
             title: String::new(),
             subtitle: String::new(),
             artists: vec![],
@@ -572,11 +759,114 @@ mod tests {
             set_ids: songs.iter().map(|s| Some(format!("set-{s}"))).collect(),
             count: Some(songs.len() as u64),
             owned: true,
+            sorts: Vec::new(),
         }
     }
 
     fn start(lists: &mut Lists, id: &str) -> u64 {
         lists.load(id, false, false).unwrap().load
+    }
+
+    fn ids(lists: &Lists, id: &str) -> Vec<String> {
+        lists.get(id).unwrap().c.tracks.iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// Rows taken out of a kept playlist the way a removal does, kept to put back.
+    fn take(lists: &mut Lists, id: &str, rows: &[usize]) -> Vec<super::Taken> {
+        let c = lists.collection_mut(id).unwrap();
+        let gone = taken(c, rows);
+        c.remove_rows(rows);
+        let items: Vec<(String, String)> = gone.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap())).collect();
+        lists.edits.remove(id, &items);
+        gone
+    }
+
+    #[test]
+    fn liking_a_guests_queue_entry_keeps_only_the_song() {
+        use super::super::queue::{Entry, Queue, Repeat};
+        use crate::jam::QueueEntry;
+
+        let song = track("guest-song");
+        let mut queue = Queue::new(Repeat::Off);
+        queue.enqueue(Entry::new(song.clone(), Some(QueueEntry::new("guest".into(), Some("Alice".into())))));
+
+        let mut lists = Lists::default();
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &[]), false, &[]).unwrap();
+        lists.set_liked(std::slice::from_ref(queue.current().unwrap()), true);
+        let liked = &lists.get(LIKED_MUSIC).unwrap().c.tracks;
+        assert_eq!(liked.as_slice(), std::slice::from_ref(&song));
+
+        let (saved, index) = queue.saved().unwrap();
+        assert_eq!(saved, *liked);
+        assert_eq!(queue.songs_once(), *liked);
+        let saved = serde_json::to_string(&saved).unwrap();
+        assert_eq!(saved, serde_json::to_string(&[song]).unwrap());
+
+        queue.adopt(serde_json::from_str(&saved).unwrap(), index, None);
+        assert!(queue.current_entry().unwrap().jam.is_none());
+        assert!(queue.replace(liked.clone(), 0, None));
+        assert!(queue.current_entry().unwrap().jam.is_none());
+    }
+
+    #[test]
+    fn rows_put_back_go_where_they_were_and_loads_list_them_again() {
+        let mut lists = Lists::default();
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a", "b", "c", "d", "e"]), false, &[]).unwrap();
+        // Next to each other, and the last.
+        let gone = take(&mut lists, "PL1", &[1, 2, 4]);
+        assert_eq!(ids(&lists, "PL1"), ["a", "d"]);
+        // A reload meanwhile, with a song added elsewhere at the top: the taken stay out.
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["x", "a", "b", "c", "d", "e"]), false, &[]).unwrap();
+        assert_eq!(ids(&lists, "PL1"), ["x", "a", "d"]);
+        lists.put_back("PL1", gone);
+        assert_eq!(ids(&lists, "PL1"), ["x", "a", "b", "c", "d", "e"]);
+        assert_eq!(lists.get("PL1").unwrap().c.count, Some(6));
+        // And loads no longer leave them out.
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a", "b", "c", "d", "e"]), false, &[]).unwrap();
+        assert_eq!(ids(&lists, "PL1"), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn rows_already_back_arent_put_back_twice() {
+        let mut lists = Lists::default();
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a", "b"]), false, &[]).unwrap();
+        let gone = take(&mut lists, "PL1", &[0]);
+        lists.collection_mut("PL1").unwrap().tracks.insert(0, track("a"));
+        lists.collection_mut("PL1").unwrap().set_ids.insert(0, Some("set-a".into()));
+        lists.put_back("PL1", gone);
+        assert_eq!(ids(&lists, "PL1"), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_unlike_undone_leaves_liked_music_as_it_was() {
+        let mut lists = Lists::default();
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &["x", "y", "z"]), false, &[]).unwrap();
+        let was = lists.unliking(&[track("y")]);
+        lists.set_liked(&[track("y")], false);
+        assert_eq!(ids(&lists, LIKED_MUSIC), ["x", "z"]);
+        lists.unlike_undone(was);
+        assert_eq!(ids(&lists, LIKED_MUSIC), ["x", "y", "z"]);
+        // A first page without it doesn't get it at the top: it was never liked here.
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &["x"]), true, &[]).unwrap();
+        assert_eq!(ids(&lists, LIKED_MUSIC), ["x"]);
+        // One liked here a moment before stays liked here: a load not listing it yet has it.
+        let mut lists = Lists::default();
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &["x", "y", "z"]), false, &[]).unwrap();
+        lists.set_liked(&[track("n")], true);
+        let was = lists.unliking(&[track("n")]);
+        lists.set_liked(&[track("n")], false);
+        lists.unlike_undone(was);
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &["x", "y", "z"]), false, &[]).unwrap();
+        assert_eq!(ids(&lists, LIKED_MUSIC), ["n", "x", "y", "z"]);
     }
 
     #[test]
@@ -1091,5 +1381,62 @@ mod tests {
         lists.added("PL1", &[track("b")]);
         let o = lists.get("PL1").unwrap();
         assert_eq!((o.c.tracks.len(), o.c.count), (2, None));
+    }
+
+    fn sorts(on: u64) -> Vec<PlaylistSort> {
+        [(0, "Manual"), (3, "Title")]
+            .into_iter()
+            .map(|(order, name)| PlaylistSort {
+                name: name.into(),
+                on: order == on,
+                manual: order == 0,
+                actions: serde_json::json!([{"action": "ACTION_SET_PLAYLIST_VIDEO_ORDER", "playlistVideoOrder": order}]),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_sorted_playlist_loads_again_until_it_comes_in_that_order() {
+        let mut wait = SortWait::new(sorts(3)[1].actions.clone());
+        // A load from before YouTube Music took it doesn't count.
+        assert!(!wait.arrived(&sorts(0), 0.0));
+        assert_eq!(wait.due(), None);
+        wait.taken();
+        // Right after: still the old order. It loads again in a while, once.
+        assert!(!wait.arrived(&sorts(0), 10.0));
+        let due = wait.due().unwrap();
+        assert!(due > 10.0);
+        assert!(!wait.take_due(due - 0.1));
+        assert!(wait.take_due(due));
+        assert!(!wait.take_due(due + 1.0));
+        // Then it's in.
+        assert!(wait.arrived(&sorts(3), due + 1.0));
+    }
+
+    #[test]
+    fn a_sorted_playlist_stops_loading_again_after_a_few_tries() {
+        let mut wait = SortWait::new(sorts(3)[1].actions.clone());
+        wait.taken();
+        let mut now = 0.0;
+        let mut waits = Vec::new();
+        for _ in 0..SORT_TRIES {
+            assert!(!wait.arrived(&sorts(0), now));
+            let due = wait.due().unwrap();
+            waits.push(due - now);
+            assert!(wait.take_due(due));
+            now = due;
+        }
+        assert!(wait.arrived(&sorts(0), now));
+        // Each wait is longer than the last.
+        assert!(waits.windows(2).all(|w| w[1] > w[0]));
+    }
+
+    #[test]
+    fn manual_order_counts_as_in_once_it_is_ticked() {
+        let mut wait = SortWait::new(sorts(0)[0].actions.clone());
+        wait.taken();
+        assert!(!wait.arrived(&sorts(3), 0.0));
+        assert!(wait.take_due(wait.due().unwrap()));
+        assert!(wait.arrived(&sorts(0), 5.0));
     }
 }

@@ -15,6 +15,8 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod android;
 
+#[macro_use]
+mod i18n;
 mod art;
 mod audio;
 mod backend;
@@ -36,15 +38,34 @@ mod ytmapi;
 
 // Kept as is: they build on Android and their desktop-only parts are already behind
 // `cfg(windows)` or only run when a setting asks for them.
+mod airplay;
 mod appicon;
+mod autostart;
+mod awake;
 mod backdrop;
+mod cache;
+mod canvas;
 mod deeplink;
+mod destination;
+mod discord_data;
 mod downloads;
 mod fullscreen;
+mod hls;
 mod jam;
 mod lastfm;
+mod link;
+mod listenbrainz;
+mod locale;
+mod lyrics_cache;
+mod m4a;
+mod node;
+mod notify;
 mod proxy;
+mod recognize;
+mod remote;
 mod renderer;
+mod rtss;
+mod scrobble_store;
 mod shader;
 mod sponsorblock;
 mod transfer;
@@ -53,8 +74,12 @@ mod update;
 mod ytdlp;
 
 // Replaced on Android.
+#[path = "android/chromecast.rs"]
+mod chromecast;
 #[path = "android/discord.rs"]
 mod discord;
+#[path = "android/hotkeys.rs"]
+mod hotkeys;
 #[path = "android/login.rs"]
 mod login;
 #[path = "android/media.rs"]
@@ -65,6 +90,34 @@ mod tray;
 mod turnstile;
 #[path = "android/video.rs"]
 mod video;
+
+/// Milliseconds since 1970, by the system clock (0 should it be set before then).
+pub fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Seconds since 1970, by the system clock.
+pub fn unix_secs() -> u64 {
+    unix_ms() / 1000
+}
+
+/// A phone has no window manager to speak of: never Wayland.
+pub fn wayland_session() -> bool {
+    false
+}
+
+/// See [`wayland_session`]: no window of the desktop's kinds either.
+pub fn wayland_window() -> bool {
+    false
+}
+
+/// Where the app keeps its settings and cache.
+pub fn data_dir() -> std::path::PathBuf {
+    if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
+        return d.into();
+    }
+    directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
+}
 
 /// Window size on first launch, and the smallest it may be (points). A phone has a
 /// fixed window; these only feed the desktop code paths that still read them.

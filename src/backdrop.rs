@@ -1,5 +1,5 @@
 //! Windows 11's material behind the window (Settings › Appearance › Window material),
-//! for the Fluent theme: Mica, Mica Alt or Acrylic. The window must be created see-through,
+//! in any theme: Mica, Mica Alt or Acrylic. The window must be created see-through,
 //! so a change applies from the next start, and only OpenGL's window can be (Vulkan's
 //! swapchain isn't composited that way).
 
@@ -20,7 +20,7 @@ impl Backdrop {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
+            Self::None => crate::tr!("ui-none"),
             Self::Mica => "Mica",
             Self::MicaAlt => "Mica Alt",
             Self::Acrylic => "Acrylic",
@@ -62,15 +62,20 @@ pub fn active() -> Backdrop {
     *ACTIVE.get_or_init(Backdrop::default)
 }
 
-/// Whether the material shows through the theme `look`. Only Fluent is made for it; the
-/// other themes paint over it.
-pub fn shows(look: &crate::preset::Preset) -> bool {
-    active() != Backdrop::None && look.id == "fluent"
+/// Whether the material shows: when it's on, it takes the place of the pages' background.
+pub fn shows() -> bool {
+    active() != Backdrop::None
 }
 
 /// Windows 11 22H2 or later, where `DWMWA_SYSTEMBACKDROP_TYPE` exists.
 #[cfg(windows)]
 pub fn supported() -> bool {
+    windows_build().is_some_and(|build| build >= 22621)
+}
+
+/// The Windows build this runs on (22000 and up is Windows 11), as the registry says.
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::w;
     let mut buf = [0u16; 16];
@@ -78,7 +83,10 @@ pub fn supported() -> bool {
     // SAFETY: an out-buffer of the size passed; the strings are static.
     let read = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    read.is_ok() && String::from_utf16_lossy(&buf[..len]).parse::<u32>().is_ok_and(|build| build >= 22621)
+    if read.is_err() {
+        return None;
+    }
+    String::from_utf16_lossy(&buf[..len]).parse().ok()
 }
 
 #[cfg(not(windows))]
@@ -89,8 +97,15 @@ pub fn supported() -> bool {
 /// Note the window for `follow`, when this run has a material.
 #[cfg(windows)]
 pub fn prepare(hwnd: *mut std::ffi::c_void) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::SetWindowSubclass;
     if active() != Backdrop::None {
         WINDOW.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: the app's own window, on the thread that made it; the subclass lives as
+        // long as the window.
+        if !unsafe { SetWindowSubclass(HWND(hwnd), Some(settings_changed), 0, 0) }.as_bool() {
+            log::warn!("backdrop: couldn't subclass the window");
+        }
     }
 }
 
@@ -100,21 +115,54 @@ pub fn prepare(_hwnd: *mut std::ffi::c_void) {}
 #[cfg(windows)]
 static WINDOW: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
+/// What was last sent to Windows: `show` and `light` as bits, `u8::MAX` for nothing yet.
+#[cfg(windows)]
+static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
 /// The material while `show`, in light or dark. Called every frame; only a change reaches
 /// Windows. Only these two attributes, as Tauri's `window-vibrancy` sets them: the window
 /// is already see-through and frameless, and its styles and frame are what snapping and
 /// maximizing depend on.
 #[cfg(windows)]
 pub fn follow(show: bool, light: bool) {
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::atomic::Ordering;
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    static LAST: AtomicU8 = AtomicU8::new(u8::MAX);
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmGetWindowAttribute};
     let hwnd = HWND(WINDOW.load(Ordering::Relaxed));
-    let state = show as u8 | (light as u8) << 1;
-    if hwnd.0.is_null() || LAST.swap(state, Ordering::Relaxed) == state {
+    if hwnd.0.is_null() {
         return;
     }
+    // egui sets its dark theme on the window after the first frame, over ours: in light,
+    // the material stayed dark (#109). So a window that lost ours counts as a change.
+    let mut now = windows::core::BOOL::default();
+    // SAFETY: the app's own window; the attribute is a BOOL, the size passed.
+    let read = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &mut now as *mut _ as *mut _, std::mem::size_of_val(&now) as u32) };
+    let kept = read.is_err() || now.as_bool() != light;
+    let state = show as u8 | (light as u8) << 1;
+    if LAST.swap(state, Ordering::Relaxed) != state || !kept {
+        apply(hwnd, state);
+    }
+}
+
+/// winit sets the system's light or dark on the window at every settings change, and
+/// Windows sends one for many settings: put ours back straight away, drawing or not.
+#[cfg(windows)]
+unsafe extern "system" fn settings_changed(hwnd: windows::Win32::Foundation::HWND, msg: u32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM, _: usize, _: usize) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::WM_SETTINGCHANGE;
+    // SAFETY: the window's own message, passed on as it came.
+    let result = unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam) };
+    let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if msg == WM_SETTINGCHANGE && last != u8::MAX {
+        apply(hwnd, last);
+    }
+    result
+}
+
+/// Send a `follow` state to Windows.
+#[cfg(windows)]
+fn apply(hwnd: windows::Win32::Foundation::HWND, state: u8) {
+    use windows::Win32::Graphics::Dwm::{DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let (show, light) = (state & 1 != 0, state & 2 != 0);
     let kind: DWM_SYSTEMBACKDROP_TYPE = match active() {
         _ if !show => DWMSBT_NONE,
         Backdrop::None => return,

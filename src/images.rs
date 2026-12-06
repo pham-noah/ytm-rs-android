@@ -19,6 +19,10 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 const DISK_MAX_FILE: usize = 256 * 1024;
 /// The disk cache is trimmed to this, oldest first, at launch.
 const DISK_BUDGET: u64 = if cfg!(target_os = "android") { 16 } else { 64 } * 1024 * 1024;
+/// A page full of covers doesn't ask for them all at once.
+const MAX_DOWNLOADS: usize = 8;
+/// Downloaded pictures not made into textures yet, kept in memory.
+const BYTES_BUDGET: usize = 32 * 1024 * 1024;
 
 enum Entry {
     Pending,
@@ -30,10 +34,15 @@ fn is_http(uri: &str) -> bool {
     uri.starts_with("https://") || uri.starts_with("http://")
 }
 
+/// A downloaded song's cover, read from its file: this and the song's id.
+pub const FILE_COVER: &str = "song-cover://";
+
 pub struct HttpImages {
     backend: Backend,
     cache: Arc<Mutex<HashMap<String, Entry>>>,
     dir: std::path::PathBuf,
+    /// Downloads wait for one of these.
+    turns: Arc<tokio::sync::Semaphore>,
 }
 
 impl HttpImages {
@@ -44,8 +53,29 @@ impl HttpImages {
         let dir = crate::android::cache_dir().join("thumbs");
         let _ = std::fs::create_dir_all(&dir);
         trim(&dir);
-        Self { backend, cache: Default::default(), dir }
+        Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
     }
+}
+
+/// A download's outcome, unless `uri` was forgotten while in flight. Pictures that never
+/// become a texture (one that can't be decoded) would otherwise stay: past the budget,
+/// others go. One still wanted just comes again, mostly from the disk.
+fn store(cache: &Mutex<HashMap<String, Entry>>, uri: &str, entry: Entry) {
+    let mut cache = cache.lock().unwrap();
+    let Some(slot) = cache.get_mut(uri) else { return };
+    *slot = entry;
+    let mut total: usize = cache.values().map(|e| if let Entry::Ready(b, _) = e { b.len() } else { 0 }).sum();
+    if total <= BYTES_BUDGET {
+        return;
+    }
+    cache.retain(|k, e| {
+        let Entry::Ready(b, _) = e else { return true };
+        if total <= BYTES_BUDGET || k == uri {
+            return true;
+        }
+        total -= b.len();
+        false
+    });
 }
 
 /// Where `uri` is kept on disk. Thumbnail URLs change when the picture does.
@@ -84,7 +114,7 @@ impl BytesLoader for HttpImages {
     }
 
     fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        if !is_http(uri) {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) {
             return Err(LoadError::NotSupported);
         }
         let mut cache = self.cache.lock().unwrap();
@@ -105,18 +135,28 @@ impl BytesLoader for HttpImages {
 
         let (http, cache, uri, backend) =
             (self.backend.http(), self.cache.clone(), uri.to_owned(), self.backend.clone());
+        let turns = self.turns.clone();
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
+            // From the song's file, which is kept anyway: not copied to the disk cache.
+            if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
+                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
+                    Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
+                    _ => Entry::Failed("no cover in the file".into(), Instant::now()),
+                };
+                store(&cache, &uri, entry);
+                backend.wake();
+                return;
+            }
             if let Ok(bytes) = std::fs::read(&file) {
                 // Touch it, so trimming drops pictures that aren't used any more.
                 let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                if let Some(slot) = cache.lock().unwrap().get_mut(&uri) {
-                    *slot = Entry::Ready(Arc::from(bytes), None);
-                }
+                store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
                 backend.wake();
                 return;
             }
             let res = async {
+                let _turn = turns.acquire().await;
                 let resp = http.get(&uri).send().await?.error_for_status()?;
                 let mime = resp
                     .headers()
@@ -135,10 +175,7 @@ impl BytesLoader for HttpImages {
                 }
                 Err(e) => Entry::Failed(e.to_string(), Instant::now()),
             };
-            // Only store if not forgotten while in flight.
-            if let Some(slot) = cache.lock().unwrap().get_mut(&uri) {
-                *slot = entry;
-            }
+            store(&cache, &uri, entry);
             backend.wake();
         });
         Ok(BytesPoll::Pending { size: None })
@@ -210,7 +247,7 @@ impl TextureLoader for Textures {
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
         // Also the bundled theme covers and icon previews: egui's own loader would keep
         // each one decoded, as well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
             return Err(LoadError::NotSupported);
         }
         {

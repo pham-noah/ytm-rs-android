@@ -231,8 +231,8 @@ fn controls(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
         }
         clicked
     };
-    if button(ui, c - 2.0 * step, icon::SHUFFLE, "Shuffle up next", false, 20.0) {
-        app.shuffle_upcoming();
+    if button(ui, c - 2.0 * step, icon::SHUFFLE, "Shuffle", app.queue.shuffled(), 20.0) {
+        app.toggle_shuffle();
     }
     if button(ui, c - step, icon::SKIP_BACK, "Previous", false, 26.0) {
         app.prev();
@@ -292,7 +292,7 @@ fn like_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32) {
     let dim = Color32::from_white_alpha(170);
     widgets::heart(ui, r.center(), size, pop, theme::lerp_color(dim, theme::RED, pop), theme::RED);
     if resp.clicked() {
-        app.actions.push(Action::LikeHeard(!liked));
+        app.actions.push(Action::LikeHeard { like: !liked, video_id: heard_id.clone(), generation: app.generation });
     }
 }
 
@@ -449,26 +449,37 @@ pub(super) fn divider_due(ui: &Ui) -> bool {
 
 /// Settings (sections and rows, by title) that do nothing in the Android build: the
 /// window, tray and taskbar, updates, files, Discord and the like, video, and themes.
+/// Matched as they read, so a translation hides them too.
 pub(super) fn hidden_setting(title: &str) -> bool {
-    const HIDDEN: &[&str] = &[
-        "Window",
-        "App icon",
-        "Updates",
-        "Downloads",
-        "Keyboard shortcuts",
-        "Connections",
-        "Import",
-        "Themes",
-        "Output device",
-        "Show music videos",
-        "Ambient light",
-        "Windows proxy",
-        "Zoom",
-        "Logarithmic volume",
-        "Animated background",
-        "Pulse with the music",
-    ];
-    cfg!(target_os = "android") && HIDDEN.contains(&title)
+    if !cfg!(target_os = "android") {
+        return false;
+    }
+    static HIDDEN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let hidden = HIDDEN.get_or_init(|| {
+        [
+            crate::tr!("settings-window"),
+            crate::tr!("settings-app-icon"),
+            crate::tr!("settings-updates"),
+            crate::tr!("settings-downloads"),
+            crate::tr!("settings-keyboard-shortcuts"),
+            crate::tr!("settings-connections"),
+            crate::tr!("settings-themes"),
+            crate::tr!("settings-output-device"),
+            crate::tr!("settings-show-music-videos"),
+            crate::tr!("settings-ambient-light"),
+            crate::tr!("settings-windows-proxy"),
+            crate::tr!("settings-zoom"),
+            crate::tr!("settings-logarithmic-volume"),
+            crate::tr!("settings-animated-background"),
+            crate::tr!("settings-pulse-with-the-music"),
+            crate::tr!("settings-window-material"),
+            crate::tr!("settings-mini-player"),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    });
+    hidden.iter().any(|h| h == title)
 }
 
 /// A settings row on a phone: the control beside the text when it leaves the text room
@@ -676,13 +687,29 @@ pub(super) fn lyric_style(s: &'static crate::preset::LyricStyle) -> std::borrow:
         return std::borrow::Cow::Borrowed(s);
     }
     let mut s = s.clone();
-    s.blur = 0.0;
-    if let Some(css) = &mut s.css {
-        for v in [&mut css.past, &mut css.upcoming].into_iter().flatten() {
-            v[1] = 0.0;
-        }
+    for v in s.past.iter_mut().chain(s.upcoming.iter_mut()).chain(s.past_line_synced.iter_mut()).chain(s.upcoming_line_synced.iter_mut()) {
+        v[1] = 0.0;
     }
     std::borrow::Cow::Owned(s)
+}
+
+/// [`lyric_style`], as a `'static` the karaoke view can hold for the frame (the themes'
+/// own is already one). A theme change leaks the last phone style: there are only as many
+/// as the user changes themes.
+pub(super) fn phone_style(base: &'static crate::preset::LyricStyle) -> &'static crate::preset::LyricStyle {
+    static CACHE: std::sync::Mutex<Option<(&'static crate::preset::LyricStyle, &'static crate::preset::LyricStyle)>> = std::sync::Mutex::new(None);
+    if !cfg!(target_os = "android") {
+        return base;
+    }
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((b, s)) = *cache
+        && std::ptr::eq(b, base)
+    {
+        return s;
+    }
+    let style: &'static crate::preset::LyricStyle = Box::leak(Box::new(lyric_style(base).into_owned()));
+    *cache = Some((base, style));
+    style
 }
 
 /// Room for a page's cover (an album's, a playlist's): `side` square on a wider screen;
@@ -705,11 +732,12 @@ pub(super) fn title_size(ctx: &egui::Context, desktop: f32) -> f32 {
 impl App {
     /// The phone's Back: closes a dialog or now playing, else goes back a page. False when
     /// there's nowhere back to go (the app then goes to the background, as Home does).
-    pub fn phone_back(&mut self) -> bool {
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn phone_back(&mut self, ctx: &egui::Context) -> bool {
         if self.dialog.is_some() {
             self.dialog = None;
         } else if self.np_open || !self.back.is_empty() {
-            self.nav_back();
+            self.nav_back(ctx);
         } else {
             return false;
         }

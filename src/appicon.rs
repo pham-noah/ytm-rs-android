@@ -1,6 +1,7 @@
 //! Settings › App icon: alternative icons for the window, the tray and the Start menu,
 //! desktop and pinned taskbar shortcuts that launch this exe. The exe's own embedded
-//! icon (Explorer's file view) stays the classic one.
+//! icon (Explorer's file view) stays the classic one. On Linux, the app's menu entry
+//! (its .desktop file), where the desktop takes the icon from.
 //!
 //! The choice lives in `<data dir>/app_icon` as plain text, so `main` can read it
 //! before the window opens.
@@ -9,9 +10,13 @@ use std::path::{Path, PathBuf};
 
 pub struct Variant {
     pub id: &'static str,
-    pub name: &'static str,
+    /// Its name in the app's language; looked up when shown, once the language is picked.
+    label: fn() -> &'static str,
     /// An ICO whose entries are PNGs, from 16 to 256 px.
     ico: &'static [u8],
+    /// A 128 px square of it filled to the edges, for a badge cut to a circle (Discord's
+    /// card): the website serves the same file, at [`Variant::badge_url`].
+    pub badge: &'static [u8],
 }
 
 /// An icon file's bytes. Android has its launcher icon and no window or tray to set
@@ -29,32 +34,62 @@ macro_rules! ico {
     };
 }
 
+/// A badge's PNG: Discord's card is the only reader, and a phone has no Discord.
+#[cfg(not(target_os = "android"))]
+macro_rules! badge {
+    ($path:expr) => {
+        include_bytes!($path)
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! badge {
+    ($path:expr) => {
+        &[]
+    };
+}
+
 macro_rules! variant {
-    ($id:literal, $name:literal) => {
-        Variant { id: $id, name: $name, ico: ico!(concat!("../assets/icon/variants/", $id, ".ico")) }
+    ($id:literal, $label:expr) => {
+        Variant { id: $id, label: $label, ico: ico!(concat!("../assets/icon/variants/", $id, ".ico")), badge: badge!(concat!("../site/badge/", $id, ".png")) }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, name: "Classic", ico: ico!("../assets/icon/icon.ico") },
-    variant!("official", "YT Music"),
-    variant!("smilering", "Smile ring"),
-    variant!("gear", "Rust gear"),
-    variant!("wave", "Waveform"),
-    variant!("vinyl", "Record"),
-    variant!("lyrics", "Lit line"),
-    variant!("duet", "Duet"),
-    variant!("kawarp", "Warp"),
-    variant!("fluent", "Fluent"),
+    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: ico!("../assets/icon/icon.ico"), badge: badge!("../site/badge/classic.png") },
+    variant!("official", || "YT Music"),
+    variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
+    variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),
+    variant!("wave", || crate::tr!("settings-app-icon-waveform")),
+    variant!("vinyl", || crate::tr!("settings-app-icon-record")),
+    variant!("lyrics", || crate::tr!("settings-app-icon-lit-line")),
+    variant!("duet", || crate::tr!("settings-app-icon-duet")),
+    variant!("kawarp", || crate::tr!("settings-app-icon-warp")),
+    variant!("fluent", || "Fluent"),
 ];
+
+/// Where the website serves the icons' badges (`site/badge`).
+const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
     ALL.iter().find(|v| v.id == id).unwrap_or(&ALL[0])
 }
 
 impl Variant {
+    pub fn name(&self) -> &'static str {
+        (self.label)()
+    }
+
+    pub fn badge_url(&self) -> String {
+        format!("{BADGE_BASE}{}.png", self.id)
+    }
+
+    /// The icon whose badge is at `url`.
+    pub fn by_badge_url(url: &str) -> Option<&'static Self> {
+        ALL.iter().find(|v| url.strip_prefix(BADGE_BASE).and_then(|f| f.strip_suffix(".png")) == Some(v.id))
+    }
+
     /// The PNG of the smallest entry at least `size` px wide (else the largest).
     pub fn png(&self, size: u32) -> &'static [u8] {
         let entries = ico_entries(self.ico);
@@ -72,10 +107,35 @@ impl Variant {
         Some(if img.width() == size { img } else { image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3) })
     }
 
+    /// The window icon at its full size. On macOS the Dock fits the whole canvas into its tile,
+    /// so the artwork is shrunk to match the icons around it.
     pub fn icon_data(&self) -> Option<egui::IconData> {
-        let img = self.rgba(256)?;
+        let img = self.rgba(ICON_CANVAS)?;
+        let img = if cfg!(target_os = "macos") { inset(&img, self.dock_body()) } else { img };
         Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
     }
+
+    /// Side, in px of the 256 px canvas, of the square the artwork is shrunk to for the Dock.
+    fn dock_body(&self) -> u32 {
+        if self.id == CLASSIC { CLASSIC_BODY } else { DOCK_BODY }
+    }
+}
+
+const ICON_CANVAS: u32 = 256;
+/// Apple's icon grid puts the body at about 80% of the canvas (824 of 1024 px); the other icons
+/// are full-bleed squares, so they shrink to this.
+const DOCK_BODY: u32 = 208;
+/// The classic logo is already padded inside its canvas and wider than tall (about 242 px of 256
+/// wide), so it shrinks by 0.85 to land at the same visible width as the others.
+const CLASSIC_BODY: u32 = 218;
+
+/// `img` shrunk to `body` px square and centered on a transparent canvas of its own size.
+fn inset(img: &image::RgbaImage, body: u32) -> image::RgbaImage {
+    let (w, h) = img.dimensions();
+    let small = image::imageops::resize(img, body, body, image::imageops::FilterType::Lanczos3);
+    let mut canvas = image::RgbaImage::new(w, h);
+    image::imageops::replace(&mut canvas, &small, i64::from((w - body) / 2), i64::from((h - body) / 2));
+    canvas
 }
 
 /// (width, PNG bytes) of each entry. A width byte of 0 means 256.
@@ -456,10 +516,252 @@ mod shortcuts {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod shortcuts {
+    pub use super::desktop::sync;
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod shortcuts {
     pub fn sync(_: &super::Variant, _: &std::path::Path) -> anyhow::Result<usize> {
         Ok(0)
+    }
+}
+
+/// Linux: GNOME and KDE show the icon of the app's .desktop file, not the window's
+/// (a Wayland window has none), so the chosen icon goes there (#146): into the user's
+/// own ytm-rs.desktop, install.sh's, or else a copy of the system's (the .deb's, the
+/// .rpm's, the Arch package's) that goes again for Classic. Only an entry that launches
+/// this exe.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod desktop {
+    use std::path::{Path, PathBuf};
+
+    use super::Variant;
+
+    const FILE: &str = "ytm-rs.desktop";
+    /// The icon the entry comes with: the theme's ytm-rs, the classic one.
+    const CLASSIC_ICON: &str = "ytm-rs";
+    /// Marks a copy of the system's entry as ours, so Classic removes it again.
+    const COPY: &str = "X-ytm-rs-Icon-Copy=true";
+
+    /// How many entries were changed (0 or 1).
+    pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+        let Some(data_home) = data_home else { return Ok(0) };
+        let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let system: Vec<PathBuf> = dirs.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("applications")).collect();
+        let icon = if v.id == super::CLASSIC { None } else { Some(icon_png(v, data_dir)?) };
+        let apps = data_home.join("applications");
+        let changed = sync_at(icon.as_deref(), &apps, &system, &std::env::current_exe()?)?;
+        if changed {
+            // GLib finds the `ytm-rs://` handler in the MIME cache of the entry's own
+            // folder, and a copy here hides the system's entry along with its cache line.
+            let _ = std::process::Command::new("update-desktop-database").arg("-q").arg(&apps).status();
+        }
+        Ok(changed as usize)
+    }
+
+    /// The icon as a PNG next to the settings, a file per icon so the desktop doesn't
+    /// show one it has cached.
+    fn icon_png(v: &Variant, data_dir: &Path) -> anyhow::Result<PathBuf> {
+        let dir = data_dir.join("icons");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}.png", v.id));
+        let png = v.png(256);
+        if std::fs::read(&path).ok().as_deref() != Some(png) {
+            std::fs::write(&path, png)?;
+        }
+        Ok(path)
+    }
+
+    /// Give the user's entry in `user_dir` the `icon` (`None`: classic). Whether it changed.
+    fn sync_at(icon: Option<&Path>, user_dir: &Path, system_dirs: &[PathBuf], exe: &Path) -> anyhow::Result<bool> {
+        let user = user_dir.join(FILE);
+        let own = std::fs::read_to_string(&user).ok();
+        let system = system_dirs.iter().find_map(|d| std::fs::read_to_string(d.join(FILE)).ok());
+        let value = icon.map_or_else(|| CLASSIC_ICON.to_owned(), |p| p.display().to_string());
+        let new = if let Some(f) = own.as_deref().filter(|f| !is_copy(f)) {
+            // install.sh's (or one the user made): the icon changes in place.
+            if !launches(f, exe) {
+                return Ok(false);
+            }
+            with_icon(f, &value, false)
+        } else if let Some(s) = system.as_deref().filter(|s| icon.is_some() && launches(s, exe)) {
+            // Made afresh from the system's each time, so it keeps up with the package's.
+            with_icon(s, &value, true)
+        } else if own.as_deref().is_some_and(|f| launches(f, exe)) {
+            // Our copy, no longer needed: the system's entry has the classic icon.
+            std::fs::remove_file(&user)?;
+            return Ok(true);
+        } else {
+            return Ok(false);
+        };
+        if own.as_deref() == Some(new.as_str()) {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(user_dir)?;
+        // Whole or not at all: the desktop watches this folder.
+        let tmp = user_dir.join(format!(".{FILE}.tmp"));
+        std::fs::write(&tmp, &new)?;
+        std::fs::rename(&tmp, &user)?;
+        Ok(true)
+    }
+
+    fn is_copy(desktop: &str) -> bool {
+        main_group(desktop).any(|l| l.trim() == COPY)
+    }
+
+    /// The lines of the [Desktop Entry] group (the others are its actions).
+    fn main_group(desktop: &str) -> impl Iterator<Item = &str> {
+        desktop.lines().skip_while(|l| l.trim() != "[Desktop Entry]").skip(1).take_while(|l| !l.trim_start().starts_with('['))
+    }
+
+    fn key_is(line: &str, key: &str) -> bool {
+        line.split_once('=').is_some_and(|(k, _)| k.trim() == key)
+    }
+
+    /// Whether the entry's Exec runs `exe` (found on PATH when it's a bare name).
+    fn launches(desktop: &str, exe: &Path) -> bool {
+        let Some(exec) = main_group(desktop).find(|l| key_is(l, "Exec")).and_then(|l| l.split_once('=')).map(|(_, v)| v.trim()) else {
+            return false;
+        };
+        let program = match exec.strip_prefix('"') {
+            Some(rest) => rest.split('"').next().unwrap_or(""),
+            None => exec.split_whitespace().next().unwrap_or(""),
+        };
+        let path = Path::new(program);
+        let found = if path.is_absolute() || program.contains('/') {
+            Some(path.to_owned())
+        } else {
+            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(program)).find(|p| p.is_file()))
+        };
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        found.is_some_and(|f| canon(&f) == canon(exe))
+    }
+
+    /// The entry with Icon= set to `icon` in its main group, marked as our copy or not.
+    fn with_icon(desktop: &str, icon: &str, copy: bool) -> String {
+        let has_icon = main_group(desktop).any(|l| key_is(l, "Icon"));
+        let mut out: Vec<String> = Vec::new();
+        let mut in_main = false;
+        let place = |out: &mut Vec<String>| {
+            out.push(format!("Icon={icon}"));
+            if copy {
+                out.push(COPY.to_owned());
+            }
+        };
+        for line in desktop.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_main = t == "[Desktop Entry]";
+                out.push(line.to_owned());
+                if in_main && !has_icon {
+                    place(&mut out);
+                }
+            } else if in_main && t == COPY {
+                // Placed again with the icon, if at all.
+            } else if in_main && key_is(line, "Icon") {
+                place(&mut out);
+            } else {
+                out.push(line.to_owned());
+            }
+        }
+        let mut s = out.join("\n");
+        s.push('\n');
+        s
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
+
+        fn scratch(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir().join(format!("ytm-desktop-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn entry(exe: &Path) -> String {
+            ENTRY.replace("EXE", &format!("\"{}\" %u", exe.display()))
+        }
+
+        fn icon_line(f: &str) -> String {
+            main_group(f).find(|l| key_is(l, "Icon")).unwrap().to_owned()
+        }
+
+        #[test]
+        fn only_the_main_groups_icon_changes() {
+            let f = with_icon(ENTRY, "/d/icons/wave.png", true);
+            assert_eq!(icon_line(&f), "Icon=/d/icons/wave.png");
+            assert!(is_copy(&f) && f.ends_with("[Desktop Action x]\nIcon=other\n"));
+            // Back again: as it was.
+            assert_eq!(with_icon(&f, "ytm-rs", false), ENTRY);
+            assert_eq!(icon_line(&with_icon("[Desktop Entry]\nName=x\n", "a.png", false)), "Icon=a.png");
+        }
+
+        #[test]
+        fn install_sh_entry_changes_in_place() {
+            let dir = scratch("own");
+            let (user, exe) = (dir.join("user"), std::env::current_exe().unwrap());
+            std::fs::create_dir_all(&user).unwrap();
+            std::fs::write(user.join(FILE), entry(&exe)).unwrap();
+            let icon = dir.join("wave.png");
+            assert!(sync_at(Some(&icon), &user, &[], &exe).unwrap());
+            let f = std::fs::read_to_string(user.join(FILE)).unwrap();
+            assert_eq!(icon_line(&f), format!("Icon={}", icon.display()));
+            assert!(!is_copy(&f));
+            assert!(!sync_at(Some(&icon), &user, &[], &exe).unwrap());
+            // Classic puts the theme's icon back, and the entry stays.
+            assert!(sync_at(None, &user, &[], &exe).unwrap());
+            assert_eq!(std::fs::read_to_string(user.join(FILE)).unwrap(), entry(&exe));
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_package_entry_gets_a_copy_until_classic() {
+            let dir = scratch("copy");
+            let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
+            std::fs::create_dir_all(&system).unwrap();
+            std::fs::write(system.join(FILE), entry(&exe)).unwrap();
+            let icon = dir.join("vinyl.png");
+            let dirs = [dir.join("none"), system.clone()];
+            assert!(sync_at(Some(&icon), &user, &dirs, &exe).unwrap());
+            let f = std::fs::read_to_string(user.join(FILE)).unwrap();
+            assert!(is_copy(&f) && icon_line(&f) == format!("Icon={}", icon.display()));
+            assert!(!sync_at(Some(&icon), &user, &dirs, &exe).unwrap());
+            assert!(sync_at(None, &user, &dirs, &exe).unwrap());
+            assert!(!user.join(FILE).exists());
+            assert!(!sync_at(None, &user, &dirs, &exe).unwrap());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn another_copy_of_the_apps_entry_is_left_alone() {
+            let dir = scratch("other");
+            let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
+            let other = dir.join("ytm-rs");
+            std::fs::write(&other, b"not this exe").unwrap();
+            for d in [&user, &system] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            std::fs::write(system.join(FILE), entry(&other)).unwrap();
+            let icon = dir.join("wave.png");
+            // No entry of its own made for a package that runs another copy...
+            assert!(!sync_at(Some(&icon), &user, std::slice::from_ref(&system), &exe).unwrap());
+            assert!(!user.join(FILE).exists());
+            // ...and neither another copy's entry nor its icon copy touched.
+            std::fs::write(user.join(FILE), with_icon(&entry(&other), "/x.png", true)).unwrap();
+            assert!(!sync_at(None, &user, std::slice::from_ref(&system), &exe).unwrap());
+            assert!(user.join(FILE).exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
 
@@ -487,5 +789,57 @@ mod tests {
         assert_eq!(w(v.png(50)), 64);
         assert_eq!(w(v.png(300)), 256);
         assert_eq!(get("nonsense").id, CLASSIC);
+    }
+
+    /// Width of the part of `img` that isn't transparent.
+    fn visible_width(img: &image::RgbaImage) -> u32 {
+        let xs = || img.enumerate_pixels().filter(|(_, _, p)| p[3] > 8).map(|(x, _, _)| x);
+        xs().max().unwrap_or(0) + 1 - xs().min().unwrap_or(0)
+    }
+
+    #[test]
+    fn the_dock_inset_keeps_the_size_and_centers_the_art() {
+        let full = image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 30, 30, 255]));
+        let out = inset(&full, DOCK_BODY);
+        assert_eq!(out.dimensions(), (256, 256));
+        for (x, y) in [(0, 0), (255, 0), (0, 255), (255, 255), (10, 128)] {
+            assert_eq!(out.get_pixel(x, y)[3], 0, "({x}, {y})");
+        }
+        assert_eq!(out.get_pixel(128, 128)[3], 255);
+        assert_eq!(visible_width(&out), DOCK_BODY);
+    }
+
+    #[test]
+    fn classic_and_the_others_are_about_as_wide_in_the_dock() {
+        let width = |id| visible_width(&inset(&get(id).rgba(256).unwrap(), get(id).dock_body()));
+        let (classic, official) = (width(CLASSIC), width("official"));
+        assert!(classic.abs_diff(official) <= 8, "classic {classic}, official {official}");
+    }
+
+    const MACOS_ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon-macos.png");
+
+    fn macos_icon() -> image::RgbaImage {
+        inset(&get(CLASSIC).rgba(ICON_CANVAS).unwrap(), CLASSIC_BODY)
+    }
+
+    /// The app bundle's icon (macos/bundle.sh) is the classic icon shrunk for the Dock, drawn
+    /// ahead of time because `sips` can't be trusted to pad with transparency.
+    #[test]
+    fn the_bundle_icon_is_the_classic_icon_inset_for_the_dock() {
+        const REGENERATE: &str = "run `cargo test --locked -- --ignored regenerate_the_bundle_icon`";
+        let made = image::open(MACOS_ICON).unwrap_or_else(|e| panic!("assets/icon/icon-macos.png: {e}; {REGENERATE}")).into_rgba8();
+        let want = macos_icon();
+        assert_eq!(made.dimensions(), want.dimensions(), "assets/icon/icon-macos.png is out of date; {REGENERATE}");
+        // Off by one at most: the resize's sine comes from the platform's libm, which can differ by an ulp.
+        let off = made.enumerate_pixels().zip(want.pixels()).find(|((_, _, a), b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 1));
+        if let Some(((x, y, a), b)) = off {
+            panic!("assets/icon/icon-macos.png is out of date at ({x}, {y}): {:?} against {:?}; {REGENERATE}", a.0, b.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "rewrites assets/icon/icon-macos.png"]
+    fn regenerate_the_bundle_icon() {
+        macos_icon().save(MACOS_ICON).unwrap();
     }
 }

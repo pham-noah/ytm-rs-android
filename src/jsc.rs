@@ -15,13 +15,17 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 use rquickjs::{Context, Runtime, qjs};
 use tokio::sync::oneshot;
 
-/// yt-dlp/ejs 0.8.0 (Unlicense; bundles meriyah, ISC, and astring, MIT).
+/// yt-dlp/ejs 0.8.0 (Unlicense; bundles meriyah, ISC, and astring, MIT), with the core
+/// rebuilt with ejs's 40b7a7d (#81) until a release has it: newer players (92eef845,
+/// 05a4ffc0) failed with "not a function" without it.
 const LIB: &str = include_str!("../assets/ejs/yt.solver.lib.min.js");
 const CORE: &str = include_str!("../assets/ejs/yt.solver.core.min.js");
 /// A song's resolve and the next one's prefetch solve within seconds of each other.
 const IDLE: Duration = Duration::from_secs(20);
 /// YouTube rolls out new player versions every few days.
 const PLAYER_TTL: Duration = Duration::from_secs(3600);
+/// Far longer than preparing a player or a solve takes, even on a slow machine.
+const JS_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Player {
@@ -80,7 +84,7 @@ impl Solver {
                 let sts = signature_timestamp(&base).ok_or_else(|| anyhow::anyhow!("no signatureTimestamp in player {id}"))?;
                 let (reply, rx) = oneshot::channel();
                 self.send(Job::Preprocess { base, reply })?;
-                let pre = rx.await??;
+                let pre = rx.await?.map_err(|e| e.context(format!("preparing player {id}")))?;
                 // Keep only the current player: each is ~4 MB.
                 if let Ok(old) = std::fs::read_dir(&self.dir) {
                     for f in old.flatten() {
@@ -113,7 +117,7 @@ impl Solver {
         let path = self.dir.join(format!("{}.js", player.id));
         let (reply, rx) = oneshot::channel();
         self.send(Job::Solve { path: path.clone(), n: n.clone(), sig: sig.clone(), reply })?;
-        match rx.await {
+        let res = match rx.await {
             Ok(res) => res,
             // The worker hit its idle timeout just as the job arrived; a new one takes it.
             Err(_) => {
@@ -121,7 +125,10 @@ impl Solver {
                 self.send(Job::Solve { path, n, sig, reply })?;
                 rx.await?
             }
-        }
+        };
+        // Which of YouTube's player versions it failed on: a new one can break the solver
+        // (#411), and a report's log should say which (#455).
+        res.map_err(|e| e.context(format!("player {}", player.id)))
     }
 
     /// Hand a job to the worker, starting it if it has exited.
@@ -152,7 +159,8 @@ impl Solver {
                                 }
                             }
                         }
-                        let (.., ctx) = loaded.as_ref().unwrap();
+                        let (_, rt, ctx) = loaded.as_ref().unwrap();
+                        watchdog(rt);
                         let _ = reply.send(solve(ctx, n, sig));
                     }
                     Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
@@ -175,10 +183,18 @@ fn js_err(ctx: &rquickjs::Ctx, e: rquickjs::Error) -> anyhow::Error {
     }
 }
 
+/// Stop what `rt` runs from now on after `JS_LIMIT`: YouTube's script hanging would
+/// otherwise hold up every song's solve for good.
+fn watchdog(rt: &Runtime) {
+    let deadline = Instant::now() + JS_LIMIT;
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+}
+
 /// Parse the player and extract its solver functions into a standalone script.
 fn preprocess(base: &str) -> anyhow::Result<String> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
+    watchdog(&rt);
     let ctx = Context::full(&rt)?;
     ctx.with(|ctx| {
         let input = serde_json::json!({"type": "player", "player": base, "output_preprocessed": true, "requests": []});
@@ -193,6 +209,7 @@ fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
     let t = std::time::Instant::now();
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
+    watchdog(&rt);
     let ctx = Context::full(&rt)?;
     let cached = path.with_extension("qbc");
     let fresh = match std::fs::read(&cached) {
@@ -213,6 +230,7 @@ fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
 fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
+    watchdog(&rt);
     let ctx = Context::full(&rt)?;
     // QuickJS's parser wants a NUL after the source.
     let src = format!("var _r = {{n: null, sig: null}};\n(function (_result) {{\n{pre}\n}})(_r);\n\0");
@@ -293,5 +311,15 @@ mod tests {
         assert_eq!(player_id(r"var a='https:\/\/www.youtube.com\/s\/player\/5203c085\/www-widgetapi.vflset'").as_deref(), Some("5203c085"));
         assert_eq!(signature_timestamp("x={a:1,signatureTimestamp:20732,b:2}"), Some(20732));
         assert_eq!(signature_timestamp("sts:123,sts:20733"), Some(20733));
+    }
+
+    /// A solve that fails says which player version it was, for the log.
+    #[tokio::test]
+    async fn a_failed_solve_names_the_player() {
+        let dir = std::env::temp_dir().join(format!("ytm-solver-test-{}", std::process::id()));
+        let player = Player { id: "0badc0de".into(), sts: 0 };
+        // No script for it in `dir`: the worker can't load it.
+        let e = Solver::new(&dir).solve(&player, Some("abc".into()), None).await.unwrap_err();
+        assert!(format!("{e:#}").contains("player 0badc0de"), "{e:#}");
     }
 }

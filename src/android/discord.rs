@@ -1,16 +1,9 @@
-//! Android: no Discord Rich Presence (no local Discord IPC to talk to).
+//! Android: no Discord Rich Presence. There is no local Discord to hand a card to, so the
+//! client never starts; the card's shape still lives in `discord_data.rs` for the settings.
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Presence {
-    pub video_id: String,
-    pub title: String,
-    pub artist: String,
-    pub album: Option<String>,
-    pub art: Option<String>,
-    pub start_ms: i64,
-    pub end_ms: Option<i64>,
-}
+pub use crate::discord_data::*;
 
+/// The client: never there.
 pub struct Discord;
 
 impl Discord {
@@ -18,5 +11,5 @@ impl Discord {
         None
     }
 
-    pub fn set(&self, _p: Option<Presence>) {}
+    pub fn set(&self, _card: Option<Card>) {}
 }
