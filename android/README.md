@@ -57,7 +57,8 @@ headers, so a Windows build takes a hand:
 
 ## Releases
 
-The app's version is `version.properties`; releases are tagged `android-v<versionName>`.
+The app's version is `version.properties`, which tracks the ytm-rs version in `Cargo.toml`;
+releases are tagged `v<versionName>` and carry one APK per ABI the app ships.
 Release builds are signed with the key `keystore.properties` names (`storeFile`,
 `storePassword`, `keyAlias`, `keyPassword`; not in git), or with the debug key without it.
 

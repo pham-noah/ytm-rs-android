@@ -339,24 +339,25 @@ fn find_asset<'a>(release: &'a serde_json::Value, version: &str) -> Option<(Stri
     Some((want, asset))
 }
 
-/// An APK, out of a release that carries one per ABI: this phone's, else the first one
-/// there is (a release published before every ABI was built still updates someone).
+/// An APK, out of a release that carries one per ABI: this phone's, and nothing else.
+/// Another ABI's APK installs on no phone that isn't that ABI, so taking one because it
+/// was the only one there is would spend the download and then fail at the installer.
 #[cfg(target_os = "android")]
 fn find_asset<'a>(release: &'a serde_json::Value, _version: &str) -> Option<(String, &'a serde_json::Value)> {
     let abi = if cfg!(target_arch = "aarch64") { "arm64-v8a" } else { "x86_64" };
-    let assets = release["assets"].as_array()?;
-    let apk = |a: &serde_json::Value| a["name"].as_str().filter(|n| n.ends_with(".apk")).map(str::to_owned);
-    let pick = assets
+    let name = |a: &serde_json::Value| a["name"].as_str().filter(|n| n.ends_with(".apk")).map(str::to_owned);
+    release["assets"]
+        .as_array()?
         .iter()
-        .find(|a| apk(a).is_some_and(|n| n.contains(abi)))
-        .or_else(|| assets.iter().find(|a| apk(a).is_some()))?;
-    Some((apk(pick)?, pick))
+        .find(|a| name(a).is_some_and(|n| n.contains(abi)))
+        .and_then(|a| Some((name(a)?, a)))
 }
 
 /// What a release that has nothing to install is missing, for the log.
 fn missing_note(version: &str) -> String {
     if cfg!(target_os = "android") {
-        "for this phone yet (no APK)".to_owned()
+        let abi = if cfg!(target_arch = "aarch64") { "arm64-v8a" } else { "x86_64" };
+        format!("for this phone yet (no {abi} APK)")
     } else {
         format!("yet ({})", asset_name(version))
     }
