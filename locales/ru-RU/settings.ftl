@@ -478,10 +478,3 @@ settings-about-background-credit = Порт Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Шрифты и значки
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $count ->
-    [one] Уже { $shown } скачивание
-    [few] Уже { $shown } скачивания
-    [many] Уже { $shown } скачиваний
-   *[other] Уже { $shown } скачивания
-}
-settings-counting-downloads = Подсчёт загрузок…

@@ -100,6 +100,20 @@ public final class Bridge {
         });
     }
 
+    /**
+     * Open a link in whatever the phone uses for it: the browser for a page, YouTube for a
+     * video. Android has no browser of its own, so this hands the URL to the system's.
+     */
+    public static void openUrl(String url) {
+        main.post(() -> {
+            Activity a = activity.get();
+            Context c = a != null ? a : app;
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            if (a == null) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        });
+    }
+
     // ------------------------------------------------------------ Java → Rust
 
     static final int LOGIN_OK = 0, LOGIN_CANCELLED = 1, LOGIN_FAILED = 2;

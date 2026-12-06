@@ -473,5 +473,3 @@ settings-about-background-credit = Một cổng của Kawarp, MIT © Better Lyri
 settings-fonts-and-icons = Phông chữ và biểu tượng
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $shown } lượt tải xuống tính đến nay
-settings-counting-downloads = Đang đếm số lượt tải xuống…

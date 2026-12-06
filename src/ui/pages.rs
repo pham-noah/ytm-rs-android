@@ -2363,8 +2363,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_storage(app, ui);
         }
         SettingsTab::About => {
-            settings_updates(app, ui);
+            // Who made this build comes first: the fork's repo and its author, then the
+            // updater, then the credits for what the app draws with.
             settings_about(app, ui);
+            settings_updates(app, ui);
             if !filtering() {
                 settings_sign_off(app, ui);
             }
@@ -3909,9 +3911,29 @@ fn settings_shortcuts(ui: &mut Ui) {
     });
 }
 
+/// Where this build comes from, and who keeps it: the About page puts these two first,
+/// ahead of the upstream credits.
+pub const ABOUT_REPO: &str = "https://github.com/pham-noah/ytm-rs-android";
+pub const ABOUT_REPO_LABEL: &str = "pham-noah/ytm-rs-android";
+pub const ABOUT_AUTHOR: &str = "https://github.com/pham-noah";
+pub const ABOUT_AUTHOR_LABEL: &str = "pham-noah";
+
 /// Settings › About.
 fn settings_about(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-about"), None, None, |ui| {
+        // This build's own home, before anyone else's: the fork's repo and the person who
+        // keeps it, both a tap away.
+        for (title, desc, url) in [
+            (tr!("settings-about-source"), ABOUT_REPO_LABEL, ABOUT_REPO),
+            (tr!("settings-about-author"), ABOUT_AUTHOR_LABEL, ABOUT_AUTHOR),
+        ] {
+            setting_row(ui, &title, Some(desc), |ui| {
+                if pill(ui, tr!("settings-about-open"), Some(icon::LINK), false).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
+            divider(ui);
+        }
         // Text can't be selected in the app: the version for a bug report is copied
         // with the button, or a double-click on the row.
         // The bare version, as the bug report's "ytm-rs version" field wants it.
@@ -3948,8 +3970,21 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
-                crate::downloads::open_dir(&crate::data_dir());
+            // A phone has no file manager to open a folder in: the path is what gets the
+            // logs off it, through `adb pull`.
+            let (label, glyph) = if cfg!(target_os = "android") {
+                (tr!("settings-copy"), icon::COPY)
+            } else {
+                (tr!("settings-open"), icon::FOLDER_OPEN)
+            };
+            if pill(ui, &label, Some(glyph), false).clicked() {
+                let dir = crate::data_dir();
+                if cfg!(target_os = "android") {
+                    ui.ctx().copy_text(dir.display().to_string());
+                    app.toast(tr!("settings-path-copied"));
+                } else {
+                    crate::downloads::open_dir(&dir);
+                }
             }
         });
         for (title, desc) in [
@@ -3964,19 +3999,15 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// The last thing on the page: the app icon, its name and its download count.
-fn settings_sign_off(app: &mut App, ui: &mut Ui) {
-    let downloads = app.updater.as_ref().and_then(|u| u.downloads());
-    let text = match downloads {
-        // The number for the language to pick its plural by; shown with its separators.
-        Some(n) => tr!("settings-downloads-and-counting", count = n, shown = thousands(n)),
-        None => tr!("settings-counting-downloads").to_owned(),
-    };
+/// The last thing on the page: the app icon, its name, and whose build this is.
+fn settings_sign_off(app: &App, ui: &mut Ui) {
+    let name = if cfg!(target_os = "android") { "ytm-rs for Android" } else { "ytm-rs" };
     ui.add_space(40.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
     icon_at(ui, crate::appicon::get(app.app_icon), Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0), vec2(44.0, 44.0)));
-    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "ytm-rs", theme::bold(17.0), theme::text());
-    ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, text, theme::regular(13.0), theme::text_dim());
+    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, name, theme::bold(17.0), theme::text());
+    let by = tr!("settings-about-by", author = ABOUT_AUTHOR_LABEL);
+    ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, by, theme::regular(13.0), theme::text_dim());
 }
 
 /// Settings › Network: the stream fallback, proxy, and connection test.

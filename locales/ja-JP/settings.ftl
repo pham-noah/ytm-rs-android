@@ -473,5 +473,3 @@ settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics
 settings-fonts-and-icons = フォントとアイコン
 settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans（SIL OFL 1.1）• Lucide（ISC）
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = これまでに { $shown } 件のダウンロード
-settings-counting-downloads = ダウンロード数を集計中…

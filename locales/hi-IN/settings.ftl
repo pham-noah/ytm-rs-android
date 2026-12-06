@@ -476,5 +476,3 @@ settings-about-background-credit = Kawarp का एक बंदरगाह, �
 settings-fonts-and-icons = फ़ॉन्ट और चिह्न
 settings-about-fonts-credit = Inter, DM Sans, Google सैन्स फ्लेक्स, Figtree, Instrument Sans (एसआईएल ओएफएल 1.1) • ल्यूसाइड (आईएससी)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = अब तक { $shown } डाउनलोड
-settings-counting-downloads = डाउनलोड की गिनती हो रही है...

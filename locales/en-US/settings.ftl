@@ -580,7 +580,12 @@ settings-whats-new-in = What's new in { $version }
 
 ## About
 
-settings-about-tagline = A fast, native YouTube Music client.
+settings-about-tagline = An unofficial, experimental Android port of ytm-rs, the fast native YouTube Music client.
+settings-about-source = Source code
+settings-about-author = Made by
+settings-about-open = GitHub
+settings-about-by = by { $author }
+settings-path-copied = Path copied
 settings-copy = Copy
 settings-copy-version-tip = Double-click to copy the version
 settings-version-copied = Version copied
@@ -593,8 +598,3 @@ settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $count ->
-    [one] { $shown } download and counting
-   *[other] { $shown } downloads and counting
-}
-settings-counting-downloads = Counting downloads…

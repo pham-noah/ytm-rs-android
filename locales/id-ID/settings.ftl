@@ -561,7 +561,3 @@ settings-about-background-credit = Port dari Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Font dan ikon
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $count ->
-   *[other] { $shown } unduhan dan terus bertambah
-}
-settings-counting-downloads = Menghitung jumlah unduhan…

@@ -476,5 +476,3 @@ settings-about-background-credit = Versione adattata di Kawarp, MIT © Better Ly
 settings-fonts-and-icons = Caratteri e icone
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = Già { $shown } download
-settings-counting-downloads = Conteggio dei download…

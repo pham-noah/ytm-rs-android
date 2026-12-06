@@ -220,9 +220,22 @@ impl eframe::App for Shell {
         // egui asks for text input while a text field has focus.
         text::follow_focus(ui.ctx().output(|o| o.ime.is_some()));
         // egui-winit has no clipboard on Android: copy through the system's.
-        let copied: Vec<String> = ui.ctx().output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect());
+        let (copied, opened): (Vec<String>, Vec<String>) = ui.ctx().output(|o| {
+            o.commands.iter().fold((Vec::new(), Vec::new()), |(mut c, mut u), command| {
+                match command {
+                    egui::OutputCommand::CopyText(t) => c.push(t.clone()),
+                    egui::OutputCommand::OpenUrl(link) => u.push(link.url.clone()),
+                    _ => {}
+                }
+                (c, u)
+            })
+        });
         for t in copied {
             call("copyText", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &t)?]));
+        }
+        // Nor a browser: every link the app draws is handed to the phone's.
+        for url in opened {
+            call("openUrl", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &url)?]));
         }
     }
 

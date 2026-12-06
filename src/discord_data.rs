@@ -115,7 +115,7 @@ impl Page {
         }
     }
 
-    fn button(self) -> &'static str {
+    pub(crate) fn button(self) -> &'static str {
         match self {
             Self::None => "",
             Self::Song => crate::tr!("discord-listen-on-youtube"),

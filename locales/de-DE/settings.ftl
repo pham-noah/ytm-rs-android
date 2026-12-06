@@ -519,8 +519,3 @@ settings-about-background-credit = Portierung von Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Schriften und Symbole
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $count ->
-    [one] Schon { $shown } Download
-   *[other] Schon { $shown } Downloads
-}
-settings-counting-downloads = Downloads werden gezählt…

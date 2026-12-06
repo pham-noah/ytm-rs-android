@@ -476,8 +476,3 @@ settings-about-background-credit = Portage de Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Polices et icônes
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = { $count ->
-    [one] Déjà { $shown } téléchargement
-   *[other] Déjà { $shown } téléchargements
-}
-settings-counting-downloads = Comptage des téléchargements…
