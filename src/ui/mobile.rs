@@ -340,11 +340,17 @@ pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate:
     let ui = &mut child;
     let art = Rect::from_min_size(pos2(r.left(), r.center().y - 20.0), Vec2::splat(40.0));
     widgets::paint_cover_px(ui, art, &track.thumbs, 6.0, 1.0, (40.0 * ui.ctx().pixels_per_point()) as u32);
+    // The Song|Video switch is drawn over this bar, at its right end, when the theme shows
+    // it: leave it that room and let the like go to the ⋯ menu, which has it anyway.
+    let switch = app.look().now_playing.show_video_switch;
+    let right = if switch { r.right() - 212.0 } else { r.right() };
     let heart = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), Vec2::splat(40.0));
-    let text_w = (heart.left() - art.right() - 16.0).max(40.0);
+    let text_w = (right - art.right() - 16.0).max(40.0);
     text_at(ui, pos2(art.right() + 10.0, r.center().y - 19.0), &track.title, theme::semibold(15.0), Color32::WHITE, text_w);
     text_at(ui, pos2(art.right() + 10.0, r.center().y + 1.0), &track.artist_line(), theme::regular(13.0), theme::text_dim(), text_w);
-    like_button(app, ui, heart, 20.0);
+    if !switch {
+        like_button(app, ui, heart, 20.0);
+    }
 }
 
 /// The round play / pause button (a spinner while the song loads), as on the player bar.
@@ -655,21 +661,10 @@ pub(super) fn carousel_touch(ui: &Ui, area: egui::Id, offset: f32, step: f32, en
     false
 }
 
-/// A row of chips: wrapped onto more lines on a wider screen; on a phone, one line that
-/// scrolls sideways like a carousel.
-pub(super) fn wrapped_or_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if !phone(ui.ctx()) {
-        return ui.horizontal_wrapped(add).inner;
-    }
-    let sid = carousel_id(ui.ctx(), egui::Id::unique(("chip-row", id)));
-    let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
-    let mut area = egui::ScrollArea::horizontal().id_salt(sid).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-    if let Some(x) = carousel_hold(ui, state_id) {
-        area = area.horizontal_scroll_offset(x);
-    }
-    let out = area.show(ui, |ui| ui.horizontal(add).inner);
-    carousel_touch(ui, out.id, out.state.unclamped_offset().x, 0.0, out.content_size.x, out.inner_rect.width());
-    out.inner
+/// A row of chips: wrapped onto more lines. It used to scroll sideways on a phone, which
+/// cut the last chip at the screen edge with nothing to say the rest were a swipe away.
+pub(super) fn wrapped_or_scroll<R>(ui: &mut Ui, _id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal_wrapped(add).inner
 }
 
 /// Whether to show a hover effect: never on a touch screen, where it would light up

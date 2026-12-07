@@ -334,7 +334,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let quiet = hide && now - ui.ctx().data(|d| d.get_temp::<f64>(moved_id)).unwrap_or(now) > 2.5;
     let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
     let header = header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header)));
-    super::mobile::np_header(app, ui, header, &track);
+    // A phone's lyrics page has the song on it already, beside the words; a bar repeating
+    // it at the top only fought the switch for the same strip.
+    let phone_lyrics = super::mobile::phone(ui.ctx()) && app.np_tab == NpTab::Lyrics && !no_lyrics;
+    if !phone_lyrics {
+        super::mobile::np_header(app, ui, header, &track);
+    }
     if hide && !quiet {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
     }
@@ -658,9 +663,15 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
-    let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
+    // Half a phone's width leaves the lines four words to a row: the phone keeps them whole,
+    // with the song above them rather than beside.
+    let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen)
+        && !super::mobile::phone(ui.ctx());
     let centered = portrait || (lyrics_only && !beside_cover);
-    let stacked_portrait = portrait && !lyrics_only;
+    // A phone showing lyrics already has the song in its header bar (the art, the title
+    // and the switch to it); the stacked cover above the lines would be a second header.
+    let lyrics_up = app.np_tab == NpTab::Lyrics && !no_lyrics;
+    let stacked_portrait = portrait && !lyrics_only && !(super::mobile::phone(ui.ctx()) && lyrics_up);
     // Artwork alone: centered.
     let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
     let np = &look.now_playing;
@@ -1506,7 +1517,11 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.
     let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
-    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
+    let header = if super::mobile::phone(ui.ctx()) {
+        // The phone's header is a bar that already holds the song: the switch sits at its
+        // right end, clear of the title, instead of across the middle of it.
+        Rect::from_center_size(pos2(ui.max_rect().right() - 130.0, header.center().y), vec2(164.0, header.height()))
+    } else if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
     let rect = Rect::from_center_size(header.center(), vec2(170.0, header.height()));
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1676,7 +1691,10 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     let seek = if total > 0.0 { seek.on_hover_cursor(egui::CursorIcon::PointingHand) } else { seek };
     seek.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
     app.seek_wheel.hover(&seek);
-    let lit = theme::anim_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged(), 0.15);
+    // A finger never hovers, so on a phone the handle is always there to grab, and the
+    // line stays thick enough to see and to drag.
+    let on_phone = super::mobile::phone(ui.ctx());
+    let lit = theme::anim_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged() || on_phone, 0.15);
     let thick = 3.0 + 2.0 * lit;
     let track_r = Rect::from_center_size(pos2(hit.center().x, line_y), vec2(hit.width(), thick));
     ui.painter().rect_filled(track_r, thick / 2.0, theme::with_alpha(Color32::WHITE, 0.25));
@@ -1687,7 +1705,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     super::ab_loop::loop_menu(app, ui, &seek, track_r, total, pos);
     if lit > 0.0 && total > 0.0 {
         ui.painter().circle_filled(pos2(filled.right(), line_y), 6.5 * lit, fill);
-        if let Some(p) = seek.hover_pos() {
+        if let Some(p) = seek.interact_pointer_pos().or_else(|| seek.hover_pos()) {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
             let tip = Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0));
