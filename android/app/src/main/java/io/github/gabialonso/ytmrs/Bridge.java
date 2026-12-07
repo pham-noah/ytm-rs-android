@@ -183,4 +183,7 @@ public final class Bridge {
 
     /** The safe area's margins, in pixels. */
     static native void onInsets(int left, int top, int right, int bottom);
+
+    /** The phone's text size: 1.0 at the default, larger when it's been turned up. */
+    static native void onFontScale(float scale);
 }

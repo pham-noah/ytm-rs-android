@@ -1622,7 +1622,7 @@ impl App {
     /// Reload the current page's data in place: no page transition, the page stays as
     /// it is until the new data arrives. Unlike a visit, it also reloads a list kept from
     /// the last few minutes and the search already shown.
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         let liked_out = matches!(self.page, Page::Library(LibTab::Songs | LibTab::Saved)) && !self.logged_in;
         if let Some(id) = self.page_list().filter(|_| !liked_out).map(str::to_owned)
             && let Some(s) = self.lists.load(&id, matches!(self.page, Page::Album(_)), false)

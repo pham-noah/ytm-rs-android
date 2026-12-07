@@ -944,7 +944,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     }
     linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(40.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -958,7 +958,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
             Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
             t => acts.push(Action::PlayCollection(t.clone(), false)),
         }
-    } else if resp.clicked() && !more.clicked() {
+    } else if resp.clicked() && !more.clicked() && !menu_just_opened(ui.ctx()) {
         acts.push(Action::Open(c.target.clone()));
     }
 }
@@ -1041,7 +1041,7 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
             }
-            if !cfg!(target_os = "android") && matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
+            if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
             }
             // Its songs aren't known here: shown when they went in its own folder.
@@ -1149,17 +1149,35 @@ pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
 
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
 /// buttons and links inside it, which take the click themselves. Any other click on
-/// it closes the menu.
+/// it closes the menu. A finger holds instead: same menu, same place.
 pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
-    menu_popup(resp)
-        .open_memory(if resp.container_secondary_clicked() {
-            Some(egui::SetOpenCommand::Bool(true))
-        } else if resp.container_clicked() {
-            Some(egui::SetOpenCommand::Bool(false))
-        } else {
-            None
-        })
-        .at_pointer_fixed()
+    let held = hold_started(resp);
+    let open = if resp.container_secondary_clicked() || held {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if resp.container_clicked() && !menu_just_opened(&resp.ctx) {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    hold_ended(resp);
+    menu_popup(resp).open_memory(open).at_pointer_fixed()
+}
+
+/// A hold asking for a menu: records it, so the release that ends the hold isn't read as a
+/// tap (which would open the thing the menu was asking about).
+fn hold_started(resp: &Response) -> bool {
+    if !resp.long_touched() {
+        return false;
+    }
+    resp.ctx.data_mut(|d| d.insert_temp(long_press_held_id(), true));
+    true
+}
+
+/// The hold is over once nothing is down: the next tap is a tap again.
+fn hold_ended(resp: &Response) {
+    if !resp.ctx.input(|i| i.pointer.any_down()) {
+        resp.ctx.data_mut(|d| d.remove::<bool>(long_press_held_id()));
+    }
 }
 
 /// A right-click menu, in the theme's look.
@@ -1168,21 +1186,15 @@ pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     popup_extras(&resp.ctx, id);
     // A finger has no right button: holding still is how a phone asks for the menu, and the
     // same frame the hold is released would read as a click and shut it again.
-    if resp.long_touched() {
-        resp.ctx.data_mut(|d| d.insert_temp(long_press_held_id(), true));
-    }
-    let was_long = menu_just_opened(&resp.ctx);
-    let open = if resp.secondary_clicked() || resp.long_touched() {
+    let held = hold_started(resp);
+    let open = if resp.secondary_clicked() || held {
         Some(egui::SetOpenCommand::Bool(true))
-    } else if resp.clicked() && !was_long {
+    } else if resp.clicked() && !menu_just_opened(&resp.ctx) {
         Some(egui::SetOpenCommand::Bool(false))
     } else {
         None
     };
-    // The hold is over once nothing is down: the next tap is a tap again.
-    if !resp.ctx.input(|i| i.pointer.any_down()) {
-        resp.ctx.data_mut(|d| d.remove::<bool>(long_press_held_id()));
-    }
+    hold_ended(resp);
     egui::Popup::menu(resp)
         .open_memory(open)
         .at_pointer_fixed()
@@ -1921,7 +1933,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
     }
     if save_w > 0.0 {
-        let slot = Rect::from_center_size(pos2(rect.right() - 52.0, cy), Vec2::splat(38.0));
+        let slot = Rect::from_center_size(pos2(rect.right() - 52.0, cy), Vec2::splat(44.0));
         let label = crate::tr!("settings-download");
         let b = named(ui.interact(slot, base.id.with("save"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
         if b.hovered() {
@@ -1943,7 +1955,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             });
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(40.0));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
@@ -2100,7 +2112,11 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>) -> (bool, bool) {
     let mut res = (false, false);
     let look = &crate::preset::active().app;
-    ui.add_space(26.0);
+    // A phone on its side: the heading and its strapline are the only thing between the top
+    // bar and the first card, so they give up most of what they take upright.
+    let tight = super::mobile::landscape(ui.ctx());
+    ui.add_space(if tight { 10.0 } else { 26.0 });
+    let heading_px = if tight { look.heading_px.min(20.0) } else { look.heading_px };
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
@@ -2109,10 +2125,10 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             ui.add_space(4.0);
         }
         ui.vertical(|ui| {
-            if let Some(s) = strap {
+            if let Some(s) = strap.filter(|_| !tight) {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, heading_px)).extra_letter_spacing(look.heading_tracking_em * heading_px).color(theme::text()));
         });
         if let Some((left, right)) = arrows.filter(|_| !super::mobile::phone(ui.ctx())) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2127,7 +2143,7 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             });
         }
     });
-    ui.add_space(12.0);
+    ui.add_space(if tight { 6.0 } else { 12.0 });
     res
 }
 

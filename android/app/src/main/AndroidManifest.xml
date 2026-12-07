@@ -15,6 +15,7 @@
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <!-- The egui app (NativeActivity runs libytm_rs.so's android_main). Rotating or

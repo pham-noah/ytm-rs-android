@@ -24,6 +24,20 @@ public class MainActivity extends NativeActivity {
     private boolean imeShown;
 
     @Override
+    public void onBackPressed() {
+        // The dispatcher below is the modern path; this is what a system that hands Back to
+        // the activity instead would call, and without it Back would close the player.
+        if (!Bridge.onBack()) moveTaskToBack(true);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        // The text size in Settings, applied as the app's own scale.
+        Bridge.onFontScale(c.fontScale);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         Bridge.attach(this);
         super.onCreate(savedInstanceState);
@@ -45,6 +59,7 @@ public class MainActivity extends NativeActivity {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
             if (!Bridge.onBack()) moveTaskToBack(true);
         });
+        Bridge.onFontScale(getResources().getConfiguration().fontScale);
     }
 
     @Override

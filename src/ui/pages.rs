@@ -63,10 +63,13 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
         // A phone's bar floats over the page: without its height trailing the content, the
         // last shelf never scrolls clear of it and stays half under the glass.
-        let tail = if super::mobile::phone(ui.ctx()) { super::mobile::MINI_H + super::mobile::TABS_H } else { 0.0 };
+        let tail = super::mobile::bar_height().unwrap_or(0.0);
         ui.add_space(40.0 + insets[1] + tail);
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    if super::mobile::pulled(ui, app.page_scrolled <= 1.0) {
+        app.refresh();
+    }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
@@ -546,6 +549,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                             if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
                                 acts.extend(picked.iter().cloned().map(Action::Enqueue));
                             }
+                            if matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("downloads-delete"), icon::TRASH_2, false).clicked() {
+                                acts.extend(picked.iter().cloned().map(Action::DeleteDownload));
+                            }
                             if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
                                 acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
                             }
@@ -571,8 +577,11 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    // On its side, a phone has no height to spare for the chips: they take the row the
+    // first shelf needs. Portrait keeps them.
     if let Some(h) = &app.home
         && !h.chips.is_empty()
+        && !super::mobile::landscape(ui.ctx())
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
@@ -1758,7 +1767,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             }
             let Some(songs) = &app.downloads else { return };
-            ui.horizontal(|ui| {
+            // Wrapped: Play, Shuffle and Open folder are wider than a phone, and the row
+            // running off the page took the blurb under it off the edge too.
+            ui.horizontal_wrapped(|ui| {
                 if !songs.is_empty() {
                     if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
                         app.actions.push(play_all(&app.find, &app.page, songs));
@@ -1775,6 +1786,18 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
             });
+            // What's on the phone, and how much of the phone it is: one stat per file, cached
+            // against the count so the line doesn't re-measure every frame.
+            if !songs.is_empty() {
+                let key = egui::Id::unique(("downloads-bytes", songs.len()));
+                let bytes = ui.data(|d| d.get_temp::<u64>(key)).unwrap_or_else(|| {
+                    let b: u64 = songs.iter().filter_map(crate::downloads::file_for).filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+                    ui.data_mut(|d| d.insert_temp(key, b));
+                    b
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new(crate::tr!("downloads-total", n = songs.len(), size = crate::cache::size_text(bytes))).font(theme::regular(13.0)).color(theme::text_dim()));
+            }
             // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
             let (gap, full) = (8.0, ui.available_width());

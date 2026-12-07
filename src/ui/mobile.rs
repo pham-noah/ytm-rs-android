@@ -18,6 +18,8 @@ use crate::theme::{self, icon};
 const PHONE_MAX_W: f32 = 600.0;
 pub(crate) const MINI_H: f32 = 60.0;
 pub(crate) const TABS_H: f32 = 60.0;
+/// The tabs' column in landscape.
+const RAIL_W: f32 = 64.0;
 /// Now playing's seek bar, buttons and their bottom row.
 const CONTROLS_H: f32 = 216.0;
 
@@ -48,24 +50,44 @@ pub(super) fn bar_height() -> Option<f32> {
 pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
     let ctx = ui.ctx().clone();
     let np = theme::anim_bool(&ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
-    let h = TABS_H + if app.current().is_some() { MINI_H } else { 0.0 };
+    // On its side the tabs go up the left edge and only the mini player is left along the
+    // bottom; upright, the two share the bar as before.
+    let rail = landscape(&ctx);
+    let playing = app.current().is_some();
+    let h = match (rail, playing) {
+        (true, true) => MINI_H,
+        (true, false) => 0.0,
+        (false, _) => TABS_H + if playing { MINI_H } else { 0.0 },
+    };
     BAR_H.store(h.to_bits(), Ordering::Relaxed);
 
     let bar_alpha = app.look().app.bar_alpha.clamp(0.0, 1.0);
-    egui::Panel::bottom("player")
-        .resizable(false)
-        .exact_size(h)
-        .frame(egui::Frame::new().fill(theme::panel(bar_alpha)))
-        .show_separator_line(false)
-        .show(ui, |ui| {
-            let r = ui.max_rect();
-            let mut y = r.top();
-            if app.current().is_some() {
-                mini_player(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), MINI_H)), now);
-                y += MINI_H;
-            }
-            tabs(app, ui, Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), y + TABS_H)));
-        });
+    if h > 0.0 {
+        egui::Panel::bottom("player")
+            .resizable(false)
+            .exact_size(h)
+            .frame(egui::Frame::new().fill(theme::panel(bar_alpha)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                let mut y = r.top();
+                if playing {
+                    mini_player(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), MINI_H)), now);
+                    y += MINI_H;
+                }
+                if !rail {
+                    tabs(app, ui, Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), y + TABS_H)));
+                }
+            });
+    }
+    if rail {
+        egui::Panel::left("tabs-rail")
+            .resizable(false)
+            .exact_size(RAIL_W)
+            .frame(egui::Frame::new().fill(theme::panel(bar_alpha)))
+            .show_separator_line(false)
+            .show(ui, |ui| tabs_rail(app, ui, ui.max_rect()));
+    }
     // Now playing's controls ride up with it, over its backdrop.
     if np >= 1.0 {
         // A swipe down closes it: from its header, or anywhere over the artwork alone (the
@@ -152,15 +174,20 @@ fn mini_player(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
     text_at(ui, pos2(x, cy + 1.0), &t.artist_line(), theme::regular(13.0), theme::text_dim(), w);
 }
 
-/// Home, Explore and Library, along the bottom edge.
-fn tabs(app: &mut App, ui: &mut Ui, r: Rect) {
-    let accent = app.accent_color();
-    let items: [(char, &str, Page, bool); 4] = [
+/// The four places the tabs go, and which one the app is in.
+fn tab_items(app: &App) -> [(char, &'static str, Page, bool); 4] {
+    [
         (icon::HOUSE, "Home", Page::Home, app.page == Page::Home),
         (icon::COMPASS, "Explore", Page::Explore, app.page == Page::Explore),
         (icon::LIBRARY, "Library", Page::Library(LibTab::Playlists), matches!(app.page, Page::Library(_))),
         (icon::SETTINGS, "Settings", Page::Settings, app.page == Page::Settings),
-    ];
+    ]
+}
+
+/// Home, Explore and Library, along the bottom edge.
+fn tabs(app: &mut App, ui: &mut Ui, r: Rect) {
+    let accent = app.accent_color();
+    let items = tab_items(app);
     let w = r.width() / items.len() as f32;
     for (i, (glyph, label, page, selected)) in items.into_iter().enumerate() {
         let cell = Rect::from_min_size(pos2(r.left() + w * i as f32, r.top()), vec2(w, r.height()));
@@ -181,6 +208,63 @@ fn tabs(app: &mut App, ui: &mut Ui, r: Rect) {
             app.actions.push(Action::Go(page));
         }
     }
+}
+
+/// The tabs up the left edge, for a phone on its side: icons only, no labels, no bar.
+fn tabs_rail(app: &mut App, ui: &mut Ui, r: Rect) {
+    let accent = app.accent_color();
+    let items = tab_items(app);
+    let h = 64.0;
+    for (i, (glyph, label, page, selected)) in items.into_iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.left(), r.top() + h * i as f32 + 8.0), vec2(r.width(), h));
+        let resp = named(ui.interact(cell, ui.scope_id().with(("rail", i)), Sense::click()), label);
+        let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
+        let icon_c = cell.center() - vec2(0.0, 6.0);
+        if s > 0.0 {
+            let pill = Rect::from_center_size(icon_c, vec2(56.0 * (0.6 + 0.4 * s), 30.0));
+            ui.painter().rect_filled(pill, 15.0, theme::with_alpha(theme::lerp_color(theme::glass(0.14), accent, 0.25), s));
+        }
+        let fg = theme::lerp_color(theme::text_dim(), theme::text(), s);
+        let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 };
+        icon_at(ui, icon_c, glyph, 20.0 * press, fg);
+        let font = if selected { theme::semibold(11.0) } else { theme::regular(11.0) };
+        ui.painter().text(cell.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, label, font, fg);
+        if resp.clicked() {
+            app.actions.push(Action::Go(page));
+        }
+    }
+}
+
+/// A pull down on a page that's already at its top asks for that page again — the phone's
+/// stand-in for a refresh key. Fires once per pull: the latch clears when the finger lifts,
+/// so a long drag doesn't refetch on every frame of it.
+pub(super) fn pulled(ui: &Ui, at_top: bool) -> bool {
+    let ctx = ui.ctx();
+    let id = egui::Id::unique("pull-refresh");
+    let (origin, pos, down) = ctx.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.any_down()));
+    if !down {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+        return false;
+    }
+    let (Some(o), Some(p)) = (origin, pos) else { return false };
+    let d = p - o;
+    // Well at the page's top, dragging down rather than sideways, and far enough that it
+    // can't be a scroll that had nowhere to go.
+    if !at_top || d.y < 96.0 || d.y < d.x.abs() * 1.8 {
+        return false;
+    }
+    if ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+        return false;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, true));
+    true
+}
+
+/// A phone on its side: 360 points of height, and the tabs and mini player under the page
+/// took 120 of them — the first shelf sat behind the bar, out of the page entirely.
+pub(super) fn landscape(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    phone(ctx) && r.width() > r.height()
 }
 
 /// Now playing's controls, under its artwork or lyrics: seek bar, transport, and a row

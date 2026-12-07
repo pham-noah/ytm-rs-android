@@ -255,6 +255,8 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // The phone's text size, before the insets are worked out in points below.
+        ctx.set_zoom_factor(font_scale());
         // The window spans the whole screen (edge to edge): lay the UI out clear of the
         // status bar, navigation bar, camera cutout and keyboard.
         if let Some(rect) = raw.screen_rect {
@@ -310,6 +312,28 @@ pub fn stop_audio() {
 
 /// The safe area's margins in pixels (left, top, right, bottom), from `Bridge.onInsets`.
 static INSETS: [std::sync::atomic::AtomicU32; 4] = [const { std::sync::atomic::AtomicU32::new(0) }; 4];
+
+/// The phone's text size (Settings › Display › Font size), as a multiplier. f32 bits: 1.0
+/// until Android says otherwise.
+static FONT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// The text size to lay the app out at. Android's own apps scale their type with this
+/// setting; a phone set to Large should not draw this one the same as a phone set to small.
+/// Everything is laid out in these points, so the whole UI grows rather than only its text —
+/// which is what Android's "Display size" does, and the same gesture the setting invites.
+pub fn font_scale() -> f32 {
+    let v = f32::from_bits(FONT_SCALE.load(Ordering::Relaxed));
+    if v.is_finite() { v.clamp(0.85, 1.6) } else { 1.0 }
+}
+
+/// `Bridge.onFontScale`: the configuration's `fontScale`, at start and whenever it changes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onFontScale(_env: JNIEnv, _class: JClass, scale: jni::sys::jfloat) {
+    FONT_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+    if let Some(c) = CTX.get() {
+        c.request_repaint();
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onInsets(_env: JNIEnv, _class: JClass, left: jni::sys::jint, top: jni::sys::jint, right: jni::sys::jint, bottom: jni::sys::jint) {
