@@ -336,10 +336,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let header = header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header)));
     // A phone's lyrics page has the song on it already, beside the words; a bar repeating
     // it at the top only fought the switch for the same strip.
-    let phone_lyrics = super::mobile::phone(ui.ctx()) && app.np_tab == NpTab::Lyrics && !no_lyrics;
-    if !phone_lyrics {
-        super::mobile::np_header(app, ui, header, &track);
-    }
+    super::mobile::np_header(app, ui, header, &track, false);
     if hide && !quiet {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
     }
@@ -364,7 +361,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
-    if switch {
+    // On a phone the switch shares the bar with the song's name and wins the space it
+    // needs; inside a panel the song was chosen already, and the switch lives on the cover.
+    if switch && !super::mobile::phone(ui.ctx()) {
         song_video_switch(app, ui, header);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
@@ -661,7 +660,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let narrow = !portrait && !wide;
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
-    let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
+    // Reading on a phone: the words take the page, the song keeps the bar above them. Half a
+    // 360-point screen left the lines three words to a row.
+    let phone_reading = super::mobile::phone(ui.ctx()) && app.np_tab == NpTab::Lyrics && !no_lyrics;
+    let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly || phone_reading;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
     // Half a phone's width leaves the lines four words to a row: the phone keeps them whole,
     // with the song above them rather than beside.
@@ -670,8 +672,9 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let centered = portrait || (lyrics_only && !beside_cover);
     // A phone showing lyrics already has the song in its header bar (the art, the title
     // and the switch to it); the stacked cover above the lines would be a second header.
-    let lyrics_up = app.np_tab == NpTab::Lyrics && !no_lyrics;
-    let stacked_portrait = portrait && !lyrics_only && !(super::mobile::phone(ui.ctx()) && lyrics_up);
+    // A phone puts panels under a one-line bar, never under a cover they would have to share
+    // the page with: the cover column halved the words, and the queue lost rows to it.
+    let stacked_portrait = portrait && !lyrics_only && !super::mobile::phone(ui.ctx());
     // Artwork alone: centered.
     let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
     let np = &look.now_playing;
@@ -722,6 +725,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
         } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
+    } else if super::mobile::phone(ui.ctx()) {
+        // A phone panel takes the page whole: the bar above it already carries the cover and
+        // the name, and a cover column beside a queue left the rows three dots wide.
+        let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
+        widgets::preload_cover(ui.ctx(), &track.thumbs, px);
+        content
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -1686,6 +1695,9 @@ fn song_times(app: &App, track: &crate::model::Track) -> (f32, f32) {
 /// A seek bar on dark, its line through the middle of `hit`, filled in `fill`, thickening
 /// with a knob and the time under the pointer above it while pointed at or dragged.
 fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): (f32, f32), fill: Color32) -> egui::Response {
+    // A finger needs a thumb-sized strip, not a hairline: the drag area grows, the line stays.
+    let on_phone = super::mobile::phone(ui.ctx());
+    let hit = if on_phone && hit.height() < 44.0 { hit.expand2(vec2(0.0, (44.0 - hit.height()) * 0.5)) } else { hit };
     let line_y = hit.center().y;
     let seek = ui.interact(hit, id, Sense::click_and_drag());
     let seek = if total > 0.0 { seek.on_hover_cursor(egui::CursorIcon::PointingHand) } else { seek };
@@ -1693,7 +1705,6 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     app.seek_wheel.hover(&seek);
     // A finger never hovers, so on a phone the handle is always there to grab, and the
     // line stays thick enough to see and to drag.
-    let on_phone = super::mobile::phone(ui.ctx());
     let lit = theme::anim_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged() || on_phone, 0.15);
     let thick = 3.0 + 2.0 * lit;
     let track_r = Rect::from_center_size(pos2(hit.center().x, line_y), vec2(hit.width(), thick));
@@ -1704,7 +1715,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     super::ab_loop::paint_loop(app, ui, track_r, total, pos, thick / 2.0, Color32::WHITE);
     super::ab_loop::loop_menu(app, ui, &seek, track_r, total, pos);
     if lit > 0.0 && total > 0.0 {
-        ui.painter().circle_filled(pos2(filled.right(), line_y), 6.5 * lit, fill);
+        ui.painter().circle_filled(pos2(filled.right(), line_y), if on_phone { 8.0 } else { 6.5 } * lit, fill);
         if let Some(p) = seek.interact_pointer_pos().or_else(|| seek.hover_pos()) {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
@@ -2238,7 +2249,9 @@ fn decorations<'a>(
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
     let style = super::mobile::phone_style(app.lyric_prefs.style(app.look()));
     let accent = app.accent_color();
-    let centered = narrow;
+    // The sung line sits in the middle of a phone's page, as it did in the narrow column.
+    let phone = super::mobile::phone(ui.ctx());
+    let centered = narrow || phone;
     let playing = app.playing();
     // Audible position: the device plays what the player hands it a buffer later.
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
@@ -2262,7 +2275,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: phone.then_some(0.5), padding: None, ink: None, follow: false, active_row: false };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;

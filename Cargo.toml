@@ -161,6 +161,15 @@ panic = "unwind"
 # download, and the install, since the library isn't compressed). Dependencies built for
 # size, except what runs every frame or every sample (drawing, text, audio decoding,
 # the download's TLS, cover decoding), and the app itself, built for speed.
+# The phone loop (scripts/dev.sh): optimised enough to feel like the real thing, without
+# the fat LTO that makes every relink a coffee break, and without debug info that made the
+# library 700 MB — packaging and installing it cost more than the compile did.
+[profile.androidfast]
+inherits = "release"
+lto = false
+codegen-units = 16
+debug = 0
+
 [profile.android]
 inherits = "release"
 

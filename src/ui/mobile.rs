@@ -324,7 +324,7 @@ pub(super) fn np_cover(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::mod
 
 /// While Lyrics or Up next fill now playing, the song stays in sight in its header, between
 /// the close button and the menu: a small cover, the title and artists, and the heart.
-pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate::model::Track) {
+pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate::model::Track, switch_shares: bool) {
     if !phone(ui.ctx()) {
         return;
     }
@@ -343,12 +343,15 @@ pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate:
     // The Song|Video switch is drawn over this bar, at its right end, when the theme shows
     // it: leave it that room and let the like go to the ⋯ menu, which has it anyway.
     let switch = app.look().now_playing.show_video_switch;
-    let right = if switch { r.right() - 212.0 } else { r.right() };
+    // The switch is drawn over this bar only where it shares it; when it doesn't, the name
+    // gets the whole width and the like keeps its place.
+    let shared = switch && switch_shares;
     let heart = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), Vec2::splat(40.0));
+    let right = if shared { r.right() - 212.0 } else { heart.left() - 8.0 };
     let text_w = (right - art.right() - 16.0).max(40.0);
     text_at(ui, pos2(art.right() + 10.0, r.center().y - 19.0), &track.title, theme::semibold(15.0), Color32::WHITE, text_w);
     text_at(ui, pos2(art.right() + 10.0, r.center().y + 1.0), &track.artist_line(), theme::regular(13.0), theme::text_dim(), text_w);
-    if !switch {
+    if !shared {
         like_button(app, ui, heart, 20.0);
     }
 }
@@ -473,7 +476,7 @@ pub(super) fn hidden_setting(title: &str) -> bool {
             crate::tr!("settings-show-music-videos"),
             crate::tr!("settings-ambient-light"),
             crate::tr!("settings-windows-proxy"),
-            crate::tr!("settings-zoom"),
+            // the interface scale fits a phone too, so it stays
             crate::tr!("settings-logarithmic-volume"),
             crate::tr!("settings-animated-background"),
             crate::tr!("settings-pulse-with-the-music"),
