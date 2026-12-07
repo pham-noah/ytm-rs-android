@@ -700,8 +700,33 @@ pub(super) fn carousel_touch(ui: &Ui, area: egui::Id, offset: f32, step: f32, en
 
 /// A row of chips: wrapped onto more lines. It used to scroll sideways on a phone, which
 /// cut the last chip at the screen edge with nothing to say the rest were a swipe away.
-pub(super) fn wrapped_or_scroll<R>(ui: &mut Ui, _id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.horizontal_wrapped(add).inner
+pub(super) fn wrapped_or_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !phone(ui.ctx()) {
+        return ui.horizontal_wrapped(add).inner;
+    }
+    // One row that slides sideways, as YouTube Music has it: three wrapped rows of chips
+    // push the first shelf off the bottom of a phone's screen. The row's own swipe is taken
+    // here, as a shelf's is: left to the scroll area it would also take the page's up-and-down.
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let sid = egui::Id::unique(id);
+    let offset_id = sid.with("offset");
+    let mut off: f32 = ui.data(|d| d.get_temp(offset_id)).unwrap_or(0.0);
+    let top = ui.cursor().min;
+    let area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .max_width(ui.available_width())
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() })
+        .horizontal_scroll_offset(off);
+    let out = area.show(ui, |ui| ui.horizontal(add).inner);
+    let rect = Rect::from_min_max(top, pos2(out.inner_rect.right(), out.inner_rect.bottom()));
+    let drag = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+    match super::widgets::shelf_drag(ui, &drag, sid.with("axis")) {
+        super::widgets::ShelfDrag::Move(dx) | super::widgets::ShelfDrag::Coast(dx) => off = (off - dx).max(0.0),
+        super::widgets::ShelfDrag::Idle => {}
+    }
+    ui.data_mut(|d| d.insert_temp(offset_id, off));
+    out.inner
 }
 
 /// Whether to show a hover effect: never on a touch screen, where it would light up

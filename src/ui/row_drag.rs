@@ -388,7 +388,7 @@ mod tests {
                     visible_rows(ui, songs.len(), |ui, i| {
                         grip(ui, drag, id, i, &songs[i]);
                         let o = RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None };
-                        if track_row(ui, &songs[i], &o, &mut acts).clicked() {
+                        if track_row(ui, &songs[i], &o, &mut acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                             clicked.push(i);
                         }
                     });

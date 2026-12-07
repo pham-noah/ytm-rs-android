@@ -681,7 +681,7 @@ mod tests {
                 let mut output = ctx.run_ui(input, |ui| {
                     row_middle = ui.cursor().min + vec2(100.0, look.height / 2.0);
                     slot = ui.cursor().min + vec2(ui.available_width() - 41.0 - look.pad - 52.0 - 14.0, look.height / 2.0);
-                    played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
+                    played = widgets::track_row(ui, &track, &opts, &mut acts).clicked() && !widgets::menu_just_opened(ui.ctx());
                 });
                 output.textures_delta.clear();
                 // The heart is a texture of its own, the thumbs-down another.

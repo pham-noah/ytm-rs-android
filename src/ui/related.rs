@@ -100,7 +100,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
                             for t in tracks {
                                 let o = rows.opts(&app.liked, t, None, false);
-                                if widgets::track_row(ui, t, &o, &mut app.actions).clicked() {
+                                if widgets::track_row(ui, t, &o, &mut app.actions).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                                     picked = Some(Track::clone(t));
                                 }
                             }

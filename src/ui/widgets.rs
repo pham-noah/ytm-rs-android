@@ -1164,8 +1164,49 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
 
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
-    egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id);
+    // A finger has no right button: holding still is how a phone asks for the menu, and the
+    // same frame the hold is released would read as a click and shut it again.
+    if resp.long_touched() {
+        resp.ctx.data_mut(|d| d.insert_temp(long_press_held_id(), true));
+    }
+    let was_long = menu_just_opened(&resp.ctx);
+    let open = if resp.secondary_clicked() || resp.long_touched() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if resp.clicked() && !was_long {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    // The hold is over once nothing is down: the next tap is a tap again.
+    if !resp.ctx.input(|i| i.pointer.any_down()) {
+        resp.ctx.data_mut(|d| d.remove::<bool>(long_press_held_id()));
+    }
+    egui::Popup::menu(resp)
+        .open_memory(open)
+        .at_pointer_fixed()
+        .frame(theme::menu_frame(&resp.ctx.global_style()))
+}
+
+/// Whether a long press is holding a menu open right now. The release that ends the hold reads
+/// as a click, and a row would start the song it was only asking about: every row asks this
+/// before it acts on its click.
+pub fn menu_just_opened(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(long_press_held_id()).unwrap_or(false))
+}
+
+/// How long the queue is this frame, so a queue row's menu knows where its ends are.
+pub(super) fn queue_len_id() -> egui::Id {
+    egui::Id::unique("queue-len")
+}
+
+pub fn note_queue_len(ctx: &egui::Context, len: usize, playing: Option<usize>) {
+    ctx.data_mut(|d| d.insert_temp(queue_len_id(), (len, playing.unwrap_or(usize::MAX))));
+}
+
+fn long_press_held_id() -> egui::Id {
+    egui::Id::unique("long-press-held")
 }
 
 /// Sets up a menu or dropdown: `width` wide, with a small gap between rows so two
@@ -1375,6 +1416,23 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
     }
     match queued {
         Some(i) => {
+            // A phone can't drag a row (a finger's swipe scrolls the list), so a held row
+            // walks itself up or down instead.
+            if super::mobile::phone(ui.ctx()) {
+                // Where the playing row is, so a song never moves up out of the list's
+                // sight: it shows the queue from the song playing, not what came before.
+                let (len, playing) = ui.data(|d| d.get_temp::<(usize, usize)>(queue_len_id())).unwrap_or((0, 0));
+                let first_shown = if playing == usize::MAX { 0 } else { playing };
+                let move_to = |acts: &mut Vec<Action>, gap: usize| {
+                    acts.push(Action::QueueMove { from: i, gap, id: t.id.clone(), entry: None });
+                };
+                if i > first_shown + 1 && menu_action(ui, Some(icon::CHEVRON_UP), crate::tr!("ui-move-up")) {
+                    move_to(acts, i - 1);
+                }
+                if i + 1 < len && menu_action(ui, Some(icon::CHEVRON_DOWN), crate::tr!("ui-move-down")) {
+                    move_to(acts, i + 2);
+                }
+            }
             if menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-queue")) {
                 acts.push(Action::QueueRemove(i));
             }
@@ -1871,8 +1929,18 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         let (glyph, ink) = if save { (icon::CHECK, theme::text_dim()) } else { (icon::DOWNLOAD, if b.hovered() { theme::text() } else { dim }) };
         icon_at(ui, slot.center(), glyph, 15.0, ink);
-        if b.clicked() && !save {
+        if b.clicked() && !save && !menu_just_opened(ui.ctx()) {
             acts.push(Action::Download(t.clone()));
+        }
+        // Saved: the tick keeps its own menu, so taking a song off the phone is one tap from
+        // the row that put it there rather than a trip to Settings.
+        if save {
+            menu_popup(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                menu_body(ui, 210.0);
+                if menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
+                    acts.push(Action::DeleteDownload(t.clone()));
+                }
+            });
         }
     }
     let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));

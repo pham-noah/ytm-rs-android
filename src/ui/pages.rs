@@ -270,7 +270,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                 ui.vertical(|ui| {
                     for (i, t) in col.iter().enumerate() {
                         let o = rows_ctx.opts(liked, t, None, false);
-                        if arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                        if arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                             picked = Some(c * rows + i);
                         }
                     }
@@ -327,7 +327,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 plays_col,
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
-            if arrive::item(ui, g, k, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+            if arrive::item(ui, g, k, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                 if selecting || mods.command || mods.shift {
                     // A run of picks is of the rows on show, in their order on screen.
                     sel.pick(page, i, mods.shift, shown.as_deref());
@@ -734,6 +734,24 @@ fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
     arrive::item(ui, arr, 0, 10.0, |ui| shelf_header(ui, browse_label(&g.title), None, None, None));
     let gap = 14.0;
     let w = ui.available_width();
+    // A phone holds them in one row that scrolls sideways: three wrapped rows of chips above
+    // the first shelf cost more of the screen than the shelf itself.
+    if super::mobile::phone(ui.ctx()) {
+        egui::ScrollArea::horizontal()
+            .id_salt(("moods", &g.title))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (i, m) in g.moods.iter().enumerate() {
+                        if arrive::item(ui, arr, 1 + i / 2, 10.0, |ui| mood_button(ui, m, 168.0)).clicked() {
+                            acts.push(Action::Go(Page::Mood(m.params.clone())));
+                        }
+                    }
+                });
+            });
+        return;
+    }
     let cols = ((w + gap) / (190.0 + gap)).floor().max(1.0);
     // A little under the exact share, so rounding never pushes the last one to a new line.
     let bw = ((w - gap * (cols - 1.0)) / cols - 0.5).max(60.0);
@@ -890,7 +908,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
                     let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                    if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                    if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                         acts.push(play(t));
                     }
                 });
@@ -925,7 +943,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                if track_row(ui, t, &o, acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                     acts.push(play(t));
                 }
             });
@@ -944,7 +962,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("more", i), |ui| {
                 row_drag::grip(ui, drag, ids("more"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, true) };
-                if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                     acts.push(play(t));
                 }
             });
@@ -962,7 +980,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
                 let o = RowOpts { pick, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                if track_row(ui, t, &o, acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                     // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
                         Action::Open(Target::Song(t)) => Action::Play(vec![t], 0),
@@ -1045,7 +1063,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         ui.push_id(i, |ui| {
             row_drag::grip(ui, drag, list, i, t);
             let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
-            if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+            if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                 acts.push(search_play(t, pick, &current));
             }
         });
@@ -1559,7 +1577,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     c[i % 2].push_id(i, |ui| {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
-                        if track_row(ui, t, &o, acts).clicked() {
+                        if track_row(ui, t, &o, acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                             acts.push(Action::Play(top.clone(), i));
                         }
                     });
@@ -1571,7 +1589,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
-                if track_row(ui, t, &o, acts).clicked() {
+                if track_row(ui, t, &o, acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
                     acts.push(Action::Play(top.clone(), i));
                 }
             });

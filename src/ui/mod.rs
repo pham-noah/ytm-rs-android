@@ -874,6 +874,9 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    /// The song the page last had. A queue jump or a replayed file leaves no current song
+    /// for a frame or two, and the page keeps this rather than blanking.
+    np_last: Option<crate::model::Track>,
     np_tab: NpTab,
     related: related::State,
     queue_open: bool,
@@ -1393,6 +1396,7 @@ impl App {
             wheel: wheel::Glide::default(),
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
+            np_last: None,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: false,

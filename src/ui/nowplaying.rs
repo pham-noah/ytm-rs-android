@@ -26,7 +26,7 @@ pub fn layer() -> egui::LayerId {
 
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
-    let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
+    let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && (app.current().is_some() || app.np_last.is_some()), app.look().app.np_open_secs).min(1.0);
     if t <= 0.001 {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         app.drop_cover_clip(now);
@@ -311,7 +311,12 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
 }
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
-    let Some(track) = app.current().cloned() else { return };
+    // Swapping one song for the next leaves the page without a current song for a frame or
+    // two: it keeps the last one up, with the Play button spinning, instead of going blank.
+    if let Some(t) = app.current().cloned() {
+        app.np_last = Some(t);
+    }
+    let Some(track) = app.current().cloned().or_else(|| app.np_last.clone()) else { return };
     let look = app.look();
     let area = ui.max_rect();
     let video = app.shown_video().cloned();
