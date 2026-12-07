@@ -1279,8 +1279,6 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
                 acts.push(Action::DeleteDownload(t.clone()));
             }
         }
-        // No downloads in the Android build.
-        None if cfg!(target_os = "android") => {}
         None => {
             if menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::Download(t.clone()));
@@ -1643,7 +1641,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if dimmed { 0.58 } else { 1.0 };
-    let dur_w = 52.0;
+    // A phone puts the save on the row itself: the song is one tap away, as it is in the app
+    // this one learned its shape from, not two taps into the menu.
+    let save = crate::downloads::path(&t.id).is_some();
+    let save_w = if super::mobile::phone(ui.ctx()) { 30.0 } else { 0.0 };
+    let dur_w = 52.0 + save_w;
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -1854,8 +1856,23 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         None => {
             if let Some(d) = t.duration {
-                digits_at(ui, pos2(right, cy), &super::fmt_time(d), theme::regular(13.0), dim);
+                // The save icon took the space the time used to have; the time moves in, not out.
+                let x = right - if save_w > 0.0 { save_w + 6.0 } else { 0.0 };
+                digits_at(ui, pos2(x, cy), &super::fmt_time(d), theme::regular(13.0), dim);
             }
+        }
+    }
+    if save_w > 0.0 {
+        let slot = Rect::from_center_size(pos2(rect.right() - 52.0, cy), Vec2::splat(38.0));
+        let label = crate::tr!("settings-download");
+        let b = named(ui.interact(slot, base.id.with("save"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if b.hovered() {
+            ui.painter().circle_filled(slot.center(), 15.0, theme::glass(0.14));
+        }
+        let (glyph, ink) = if save { (icon::CHECK, theme::text_dim()) } else { (icon::DOWNLOAD, if b.hovered() { theme::text() } else { dim }) };
+        icon_at(ui, slot.center(), glyph, 15.0, ink);
+        if b.clicked() && !save {
+            acts.push(Action::Download(t.clone()));
         }
     }
     let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));

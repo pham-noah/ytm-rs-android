@@ -3086,7 +3086,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
 
 /// A setting that's a multiple of the theme's own value: + and − by `step` within
 /// `min..=max`, shown as a percentage (100%: the theme's).
-fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), more: &str, less: &str) {
+pub(super) fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), more: &str, less: &str) {
     // In hundredths, so steps land on exact values and 100% is exactly the theme's.
     let snap = |x: f32| (x * 100.0).round() / 100.0;
     if ui.add_enabled(*v < max - 0.001, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(more).clicked() {

@@ -102,10 +102,19 @@ static STATE: LazyLock<RwLock<State>> =
 
 /// Music\ytm-rs.
 pub fn default_folder() -> PathBuf {
-    let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("ytm-rs")
+    // A phone has no Music folder to share: what it saves stays in the app's own files, where
+    // no storage permission is needed and the next launch finds it again.
+    #[cfg(target_os = "android")]
+    {
+        return crate::android::data_dir().join("Downloads");
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."));
+        return base.join("ytm-rs");
+    }
 }
 
 /// What a downloaded file's lyrics tag holds.

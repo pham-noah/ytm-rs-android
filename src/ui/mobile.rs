@@ -353,7 +353,35 @@ pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate:
     // gets the whole width and the like keeps its place.
     let shared = switch && switch_shares;
     let heart = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), Vec2::splat(40.0));
-    let right = if shared { r.right() - 212.0 } else { heart.left() - 8.0 };
+    // Reading the words is where their size matters, so the size lives here too: the heart has
+    // room for it, and the lyrics page is the one place a thumb thinks to change it.
+    let size_btn = if app.np_tab == NpTab::Lyrics && !app.no_lyrics() && !shared {
+        let slot = Rect::from_center_size(pos2(heart.left() - 20.0, r.center().y), Vec2::splat(40.0));
+        let label = crate::tr!("settings-text-size");
+        let b = named(ui.interact(slot, ui.scope_id().with("np-text-size"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if b.hovered() {
+            ui.painter().circle_filled(slot.center(), 16.0, theme::glass(0.16));
+        }
+        ui.painter().text(slot.center(), egui::Align2::CENTER_CENTER, "Aa", theme::semibold(15.0), if b.hovered() { Color32::WHITE } else { theme::text_dim() });
+        widgets::menu_popup(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            // One row: +, the percentage, −. Left to the popup's own width the stepper stacked.
+            widgets::menu_body(ui, 168.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                super::pages::percent_stepper(ui, &mut app.lyric_prefs.text_scale, super::lyric_prefs::TEXT_SCALE, crate::tr!("settings-larger"), crate::tr!("settings-smaller"));
+            });
+        });
+        Some(slot)
+    } else {
+        None
+    };
+    let right = if shared {
+        r.right() - 212.0
+    } else if let Some(slot) = size_btn {
+        slot.left() - 6.0
+    } else {
+        heart.left() - 8.0
+    };
     let text_w = (right - art.right() - 16.0).max(40.0);
     text_at(ui, pos2(art.right() + 10.0, r.center().y - 19.0), &track.title, theme::semibold(15.0), Color32::WHITE, text_w);
     text_at(ui, pos2(art.right() + 10.0, r.center().y + 1.0), &track.artist_line(), theme::regular(13.0), theme::text_dim(), text_w);
