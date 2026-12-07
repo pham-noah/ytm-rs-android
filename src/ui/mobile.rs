@@ -16,8 +16,8 @@ use crate::theme::{self, icon};
 
 /// Wider than this (a tablet, a phone turned sideways) the desktop layout fits.
 const PHONE_MAX_W: f32 = 600.0;
-const MINI_H: f32 = 60.0;
-const TABS_H: f32 = 60.0;
+pub(crate) const MINI_H: f32 = 60.0;
+pub(crate) const TABS_H: f32 = 60.0;
 /// Now playing's seek bar, buttons and their bottom row.
 const CONTROLS_H: f32 = 216.0;
 

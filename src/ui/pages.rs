@@ -61,7 +61,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
         }
-        ui.add_space(40.0 + insets[1]);
+        // A phone's bar floats over the page: without its height trailing the content, the
+        // last shelf never scrolls clear of it and stays half under the glass.
+        let tail = if super::mobile::phone(ui.ctx()) { super::mobile::MINI_H + super::mobile::TABS_H } else { 0.0 };
+        ui.add_space(40.0 + insets[1] + tail);
     });
     app.page_scrolled = out.state.clamped_offset().y;
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
