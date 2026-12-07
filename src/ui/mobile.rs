@@ -54,10 +54,13 @@ pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
     // bottom; upright, the two share the bar as before.
     let rail = landscape(&ctx);
     let playing = app.current().is_some();
+    // A phone on its side is short: the mini player gives back a quarter of itself, which is
+    // the difference between a card row that ends at its artwork and one that ends at its name.
+    let mini = if rail { 48.0 } else { MINI_H };
     let h = match (rail, playing) {
-        (true, true) => MINI_H,
+        (true, true) => mini,
         (true, false) => 0.0,
-        (false, _) => TABS_H + if playing { MINI_H } else { 0.0 },
+        (false, _) => TABS_H + if playing { mini } else { 0.0 },
     };
     BAR_H.store(h.to_bits(), Ordering::Relaxed);
 
@@ -72,8 +75,8 @@ pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
                 let r = ui.max_rect();
                 let mut y = r.top();
                 if playing {
-                    mini_player(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), MINI_H)), now);
-                    y += MINI_H;
+                    mini_player(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), mini)), now);
+                    y += mini;
                 }
                 if !rail {
                     tabs(app, ui, Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), y + TABS_H)));
@@ -214,9 +217,11 @@ fn tabs(app: &mut App, ui: &mut Ui, r: Rect) {
 fn tabs_rail(app: &mut App, ui: &mut Ui, r: Rect) {
     let accent = app.accent_color();
     let items = tab_items(app);
-    let h = 64.0;
+    let n = items.len() as f32;
+    let h = ((r.height() - 16.0) / n).min(64.0);
+    let top = r.top() + (r.height() - h * n) * 0.5;
     for (i, (glyph, label, page, selected)) in items.into_iter().enumerate() {
-        let cell = Rect::from_min_size(pos2(r.left(), r.top() + h * i as f32 + 8.0), vec2(r.width(), h));
+        let cell = Rect::from_min_size(pos2(r.left(), top + h * i as f32), vec2(r.width(), h));
         let resp = named(ui.interact(cell, ui.scope_id().with(("rail", i)), Sense::click()), label);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
         let icon_c = cell.center() - vec2(0.0, 6.0);
@@ -235,29 +240,83 @@ fn tabs_rail(app: &mut App, ui: &mut Ui, r: Rect) {
     }
 }
 
+/// How far a pull has got: the ring fills as the finger drags down, and once it's far
+/// enough the page is asked for again and the ring turns until the answer arrives.
+pub(super) struct Pull {
+    pub progress: f32,
+    pub spinning: bool,
+    pub fired: bool,
+}
+
 /// A pull down on a page that's already at its top asks for that page again — the phone's
 /// stand-in for a refresh key. Fires once per pull: the latch clears when the finger lifts,
-/// so a long drag doesn't refetch on every frame of it.
-pub(super) fn pulled(ui: &Ui, at_top: bool) -> bool {
+/// so one long drag doesn't refetch on every frame of it.
+pub(super) fn pull(ui: &Ui, at_top: bool) -> Pull {
     let ctx = ui.ctx();
-    let id = egui::Id::unique("pull-refresh");
+    let now = ctx.input(|i| i.time);
+    let latch = egui::Id::unique("pull-latch");
+    let stamp = egui::Id::unique("pull-stamp");
     let (origin, pos, down) = ctx.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.any_down()));
     if !down {
-        ctx.data_mut(|d| d.remove::<bool>(id));
-        return false;
+        ctx.data_mut(|d| d.remove::<bool>(latch));
     }
-    let (Some(o), Some(p)) = (origin, pos) else { return false };
-    let d = p - o;
-    // Well at the page's top, dragging down rather than sideways, and far enough that it
-    // can't be a scroll that had nowhere to go.
-    if !at_top || d.y < 96.0 || d.y < d.x.abs() * 1.8 {
-        return false;
+    let mut fired = false;
+    let mut progress = 0.0;
+    if at_top && down
+        && let (Some(o), Some(p)) = (origin, pos)
+    {
+        let d = p - o;
+        // Down the page, not across it, and far enough not to be a scroll with nowhere to go.
+        if d.y > 0.0 && d.y > d.x.abs() * 1.8 {
+            progress = (d.y / 96.0).clamp(0.0, 1.0);
+            if progress >= 1.0 && !ctx.data(|d| d.get_temp::<bool>(latch).unwrap_or(false)) {
+                ctx.data_mut(|d| d.insert_temp(latch, true));
+                ctx.data_mut(|d| d.insert_temp(stamp, now));
+                fired = true;
+            }
+        }
     }
-    if ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
-        return false;
+    // The ring keeps turning for a moment after the finger lifts, so the pull has an answer.
+    // An idle app only draws when something happens, so it asks for the frames to turn with.
+    let since = ctx.data(|d| d.get_temp::<f64>(stamp)).map_or(f64::INFINITY, |t| now - t);
+    let spinning = since < 1.2;
+    if spinning {
+        progress = 1.0;
+        ctx.request_repaint();
     }
-    ctx.data_mut(|d| d.insert_temp(id, true));
-    true
+    Pull { progress, spinning, fired }
+}
+
+impl Pull {
+    /// The ring itself: at the top of the page, filling as it's pulled and turning after.
+    pub(super) fn draw(&self, ui: &Ui, rect: Rect, accent: egui::Color32) {
+        let a = if self.spinning { 1.0 } else { self.progress.sqrt() };
+        if a <= 0.02 {
+            return;
+        }
+        let c = pos2(rect.center().x, rect.top() + 46.0);
+        let p = ui.painter();
+        p.circle_filled(c, 16.0, theme::with_alpha(theme::menu_fill_solid(), 0.92 * a));
+        p.circle_stroke(c, 11.0, egui::Stroke::new(2.0, theme::with_alpha(theme::text_dim(), 0.3 * a)));
+        let (from, sweep) = if self.spinning {
+            let t = ui.input(|i| i.time) as f32;
+            (t * 5.5, 2.2)
+        } else {
+            (-std::f32::consts::FRAC_PI_2, self.progress * std::f32::consts::TAU)
+        };
+        arc(p, c, 11.0, from, sweep, 2.0, theme::with_alpha(accent, a));
+    }
+}
+
+fn arc(p: &egui::Painter, c: egui::Pos2, r: f32, from: f32, sweep: f32, w: f32, color: egui::Color32) {
+    let n = 28;
+    let pts: Vec<egui::Pos2> = (0..=n)
+        .map(|i| {
+            let a = from + sweep * (i as f32 / n as f32);
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, egui::Stroke::new(w, color)));
 }
 
 /// A phone on its side: 360 points of height, and the tabs and mini player under the page
@@ -439,8 +498,10 @@ pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate:
     let heart = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), Vec2::splat(40.0));
     // Reading the words is where their size matters, so the size lives here too: the heart has
     // room for it, and the lyrics page is the one place a thumb thinks to change it.
+    // The size button takes the heart's place rather than sitting beside it: with both in the
+    // bar the song's name had 55 points and read "Mad…".
     let size_btn = if app.np_tab == NpTab::Lyrics && !app.no_lyrics() && !shared {
-        let slot = Rect::from_center_size(pos2(heart.left() - 20.0, r.center().y), Vec2::splat(40.0));
+        let slot = Rect::from_center_size(heart.center(), Vec2::splat(40.0));
         let label = crate::tr!("settings-text-size");
         let b = named(ui.interact(slot, ui.scope_id().with("np-text-size"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
         if b.hovered() {
@@ -469,7 +530,7 @@ pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate:
     let text_w = (right - art.right() - 16.0).max(40.0);
     text_at(ui, pos2(art.right() + 10.0, r.center().y - 19.0), &track.title, theme::semibold(15.0), Color32::WHITE, text_w);
     text_at(ui, pos2(art.right() + 10.0, r.center().y + 1.0), &track.artist_line(), theme::regular(13.0), theme::text_dim(), text_w);
-    if !shared {
+    if !shared && size_btn.is_none() {
         like_button(app, ui, heart, 20.0);
     }
 }
@@ -535,7 +596,17 @@ pub(super) fn pace(app: &App, ctx: &egui::Context) -> bool {
 }
 
 pub(super) fn card_width(ui: &Ui, desktop: f32, gap: f32) -> f32 {
-    if phone(ui.ctx()) { ((ui.available_width() - gap) / 2.0).floor().min(desktop + 40.0) } else { desktop }
+    if !phone(ui.ctx()) {
+        return desktop;
+    }
+    // On its side the height is what runs out: a card as wide as half the screen is taller
+    // than the shelf has room for, so it's a third of the width and a little under size.
+    if landscape(ui.ctx()) {
+        // The budget is height: an art as tall as what's left of the shelf leaves nothing for
+        // the name under it, so the card is whatever fits minus the two lines that follow.
+        return ((ui.available_width() - gap * 3.0) / 4.0).floor().min(desktop * 0.5);
+    }
+    ((ui.available_width() - gap) / 2.0).floor().min(desktop + 40.0)
 }
 
 /// Settings › About's first row: the app and its version. The Android app has its own
@@ -804,11 +875,37 @@ pub(super) fn wrapped_or_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut 
         .horizontal_scroll_offset(off);
     let out = area.show(ui, |ui| ui.horizontal(add).inner);
     let rect = Rect::from_min_max(top, pos2(out.inner_rect.right(), out.inner_rect.bottom()));
-    let drag = ui.interact(rect, sid.with("drag"), Sense::DRAG);
-    match super::widgets::shelf_drag(ui, &drag, sid.with("axis")) {
-        super::widgets::ShelfDrag::Move(dx) | super::widgets::ShelfDrag::Coast(dx) => off = (off - dx).max(0.0),
-        super::widgets::ShelfDrag::Idle => {}
+    // Where the row ends. Without it a second swipe carried the chips off the screen edge and
+    // left them there, the offset remembered past the last chip.
+    let max = (out.content_size.x - out.inner_rect.width()).max(0.0);
+    // The swipe is read from the pointer itself, not claimed with an interaction: a drag area
+    // laid over the chips took the press before the chip under it, so no chip on either page
+    // could be tapped. Reading the pointer leaves every press to the chip that it lands on.
+    let started_id = sid.with("started");
+    let vel_id = sid.with("vel");
+    let (down, pressed, at, vel) = ui.input(|i| {
+        (i.pointer.any_down(), i.pointer.any_pressed(), i.pointer.interact_pos(), i.pointer.delta().x)
+    });
+    if pressed && at.is_some_and(|p| rect.contains(p)) {
+        ui.data_mut(|d| d.insert_temp(started_id, true));
     }
+    let started = ui.data(|d| d.get_temp::<bool>(started_id)).unwrap_or(false);
+    if down && started && vel != 0.0 {
+        off = (off - vel).clamp(0.0, max);
+        ui.data_mut(|d| d.insert_temp(vel_id, vel));
+    } else if !down {
+        ui.data_mut(|d| d.remove_temp::<bool>(started_id));
+        // A finger's last speed carries the row on a little way, as a shelf does.
+        let v: f32 = ui.data(|d| d.get_temp(vel_id)).unwrap_or(0.0);
+        if v.abs() > 2.0 {
+            off = (off - v).clamp(0.0, max);
+            ui.data_mut(|d| d.insert_temp(vel_id, v * 0.8));
+            ui.ctx().request_repaint();
+        } else {
+            ui.data_mut(|d| d.remove_temp::<f32>(vel_id));
+        }
+    }
+    off = off.clamp(0.0, max);
     ui.data_mut(|d| d.insert_temp(offset_id, off));
     out.inner
 }

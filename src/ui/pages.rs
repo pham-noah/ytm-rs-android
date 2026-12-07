@@ -67,8 +67,13 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0 + insets[1] + tail);
     });
     app.page_scrolled = out.state.clamped_offset().y;
-    if super::mobile::pulled(ui, app.page_scrolled <= 1.0) {
-        app.refresh();
+    // A pull at the top fetches the page again, and says so while it does.
+    if super::mobile::phone(ui.ctx()) {
+        let pull = super::mobile::pull(ui, app.page_scrolled <= 1.0);
+        pull.draw(ui, out.inner_rect, app.accent_color());
+        if pull.fired {
+            app.refresh();
+        }
     }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
@@ -577,17 +582,16 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
-    // On its side, a phone has no height to spare for the chips: they take the row the
-    // first shelf needs. Portrait keeps them.
     if let Some(h) = &app.home
         && !h.chips.is_empty()
-        && !super::mobile::landscape(ui.ctx())
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
         super::mobile::wrapped_or_scroll(ui, "home-chips", |ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, c) in h.chips.iter().enumerate() {
+                // The lit chip is the feed's own: a mood remembered here would stay lit after
+                // the page went back to the default feed, which is a worse lie than none.
                 if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
                     let params = if c.selected { None } else { c.params.clone() };
                     app.actions.push(Action::HomeChip(params));
@@ -1685,7 +1689,9 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
-    ui.horizontal_wrapped(|ui| {
+    // One sliding row, as Home's moods are: nine tabs wrapped into three rows on a phone and
+    // pushed the first shelf off the bottom of the screen.
+    super::mobile::wrapped_or_scroll(ui, "library-tabs", |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let podcasts = app.show_podcasts;
         for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
@@ -1767,9 +1773,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             }
             let Some(songs) = &app.downloads else { return };
-            // Wrapped: Play, Shuffle and Open folder are wider than a phone, and the row
-            // running off the page took the blurb under it off the edge too.
-            ui.horizontal_wrapped(|ui| {
+            // One row that slides sideways on a phone: three pills plus Select and the find
+            // box wrapped to three lines and left Sort alone on the right. Upright on a
+            // desktop, wrapped, as before.
+            let actions = |ui: &mut Ui| {
                 if !songs.is_empty() {
                     if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
                         app.actions.push(play_all(&app.find, &app.page, songs));
@@ -1785,11 +1792,22 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     select_pill(ui, &mut app.selection, &app.page);
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
-            });
+            };
+            if super::mobile::phone(ui.ctx()) {
+                super::mobile::wrapped_or_scroll(ui, "downloads-actions", actions);
+            } else {
+                ui.horizontal_wrapped(actions);
+            }
             // What's on the phone, and how much of the phone it is: one stat per file, cached
-            // against the count so the line doesn't re-measure every frame.
+            // against the set of files — not the count, which a replaced download leaves the
+            // same — so the line doesn't re-measure every frame and doesn't go stale either.
             if !songs.is_empty() {
-                let key = egui::Id::unique(("downloads-bytes", songs.len()));
+                use std::hash::{Hash as _, Hasher as _};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for t in songs.iter() {
+                    t.id.hash(&mut h);
+                }
+                let key = egui::Id::unique(("downloads-bytes", h.finish()));
                 let bytes = ui.data(|d| d.get_temp::<u64>(key)).unwrap_or_else(|| {
                     let b: u64 = songs.iter().filter_map(crate::downloads::file_for).filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
                     ui.data_mut(|d| d.insert_temp(key, b));

@@ -944,7 +944,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     }
     linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(40.0));
+    // A card is narrow: the box is as big as fits inside its corner without eating the title.
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 22.0, sub_y + 6.0), Vec2::splat(44.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -1933,7 +1934,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
     }
     if save_w > 0.0 {
-        let slot = Rect::from_center_size(pos2(rect.right() - 52.0, cy), Vec2::splat(44.0));
+        // Android's minimum touch target, not the glyph's size: 48 either way, the save
+        // slot and the three dots side by side on the row's trailing edge.
+        let slot = Rect::from_center_size(pos2(rect.right() - 76.0, cy), Vec2::splat(48.0));
         let label = crate::tr!("settings-download");
         let b = named(ui.interact(slot, base.id.with("save"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
         if b.hovered() {
@@ -1955,7 +1958,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             });
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(40.0));
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 24.0, cy), Vec2::splat(48.0));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
@@ -2115,8 +2118,10 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
     // A phone on its side: the heading and its strapline are the only thing between the top
     // bar and the first card, so they give up most of what they take upright.
     let tight = super::mobile::landscape(ui.ctx());
-    ui.add_space(if tight { 10.0 } else { 26.0 });
-    let heading_px = if tight { look.heading_px.min(20.0) } else { look.heading_px };
+    ui.add_space(if tight { 6.0 } else { 26.0 });
+    // A phone on its side has ~100 points between the top bar and the mini player: the
+    // heading gives up being a heading so the card under it keeps its name.
+    let heading_px = if tight { look.heading_px.min(15.0) } else { look.heading_px };
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
@@ -2143,7 +2148,7 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             });
         }
     });
-    ui.add_space(if tight { 6.0 } else { 12.0 });
+    ui.add_space(if tight { 4.0 } else { 12.0 });
     res
 }
 
