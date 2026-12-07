@@ -21,9 +21,15 @@ pub(crate) const TABS_H: f32 = 60.0;
 /// Now playing's seek bar, buttons and their bottom row.
 const CONTROLS_H: f32 = 216.0;
 
-/// Whether to lay the app out for a phone: the Android build, upright.
+/// Whether to lay the app out for a phone: the Android build, in either orientation. A phone
+/// on its side is 1200 wide and 540 tall — wide enough to pass for a desktop, far too short
+/// to carry one: the sidebar ate the width and the player bar half the height.
 pub(super) fn phone(ctx: &egui::Context) -> bool {
-    cfg!(target_os = "android") && ctx.content_rect().width() < PHONE_MAX_W
+    if !cfg!(target_os = "android") {
+        return false;
+    }
+    let r = ctx.content_rect();
+    r.width() < PHONE_MAX_W || r.height() < PHONE_MAX_W
 }
 
 /// The bottom area's height while the phone layout shows (f32 bits; 0 when it doesn't).
