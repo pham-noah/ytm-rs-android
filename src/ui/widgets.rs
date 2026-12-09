@@ -863,10 +863,28 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
+/// The room a card takes under its art: a gap, the name as tall as `name_h`, a gap, and the
+/// subtitle line. A shelf that has to fit a whole card asks [`card_text_height`] for the most
+/// a name can take, so the second line is never cut by the space the card was given.
+pub fn card_text_height(ui: &Ui, name_h: f32) -> f32 {
+    10.0 + name_h + 4.0 + ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0))) + 4.0
+}
+
+/// The most a card's name can take at any width: two lines of the card's title font.
+pub fn card_text_height_most(ui: &Ui) -> f32 {
+    let look = &crate::preset::active().app.card_look;
+    let font = theme::weighted(look.title_weight, look.title_px);
+    let two = ui.ctx().fonts_mut(|f| f.row_height(&font)) * 2.0;
+    card_text_height(ui, two)
+}
+
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
-    let height = width + 58.0;
+    // The name takes one line or two at this width, and the card is that tall: a wrapped name
+    // must not draw the subtitle past the space the card asked for, where a shelf cuts it.
+    let title = galley_wrapped(ui, &c.title, theme::weighted(crate::preset::active().app.card_look.title_weight, crate::preset::active().app.card_look.title_px), theme::text(), width, 2);
+    let height = width + card_text_height(ui, title.size().y);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -932,7 +950,6 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
-    let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
     let title_h = title.size().y;
     let title_pos = pos2(rect.left(), img.bottom() + 10.0);
     galley_tipped(ui, title_pos, title, tcolor, &c.title);
@@ -1171,6 +1188,8 @@ fn hold_started(resp: &Response) -> bool {
         return false;
     }
     resp.ctx.data_mut(|d| d.insert_temp(long_press_held_id(), true));
+    // The phone answers under the finger: a hold that opens a menu is felt.
+    tick(Buzz::Hold);
     true
 }
 
@@ -1200,6 +1219,28 @@ pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
         .open_memory(open)
         .at_pointer_fixed()
         .frame(theme::menu_frame(&resp.ctx.global_style()))
+}
+
+/// Which of the phone's ticks a gesture asks for, as `Bridge.haptic` reads it.
+#[derive(Clone, Copy)]
+#[repr(i32)]
+pub enum Buzz {
+    /// A control taking the touch: a pull that starts a refresh.
+    Key = 0,
+    /// A hold that opens a menu.
+    Hold = 1,
+    /// A row picked up to be moved.
+    Grab = 2,
+}
+
+/// A tick under the finger, where the platform can give one. A phone has a vibrator and
+/// answers a gesture with it; the desktop has none, and nothing happens there. Android's own
+/// haptics setting decides whether it is felt at all.
+pub fn tick(buzz: Buzz) {
+    #[cfg(target_os = "android")]
+    crate::android::haptic(buzz as i32);
+    #[cfg(not(target_os = "android"))]
+    let _ = buzz;
 }
 
 /// Whether a long press is holding a menu open right now. The release that ends the hold reads

@@ -105,6 +105,13 @@ pub fn install_apk(path: &std::path::Path) {
     call("installApk", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &path)?]));
 }
 
+/// A tick under the finger. `ui::widgets::tick` calls this from the gestures a phone answers:
+/// a hold that opens a menu, a pull that starts a refresh, a row picked up. Android's own
+/// haptics setting decides whether anything is felt.
+pub fn haptic(kind: i32) {
+    call("haptic", "(I)V", |_| Ok(vec![jni::objects::JValueOwned::Int(kind)]));
+}
+
 /// A Java string argument for [`call`].
 pub fn jstr(env: &mut JNIEnv, s: &str) -> jni::errors::Result<jni::objects::JValueOwned<'static>> {
     let s = env.new_string(s)?;
@@ -140,6 +147,9 @@ pub fn android_main(app: AndroidApp) {
         unsafe { std::env::set_var("YTM_LYR_OFF", "glow") };
     }
     crate::stream::init_dev_hooks();
+    // Before anything formats a message: the proxy line below does, and that fixes the
+    // language for the run. eframe hands the saved settings over later than this.
+    crate::i18n::init_before_window(&data_dir().join("app.ron"));
     crate::proxy::init(&data_dir());
 
     let options = eframe::NativeOptions {
@@ -173,7 +183,8 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
     // other player (the slider shows only with the phone held sideways).
     let volume = 1.0f32;
     let log_volume = cc.storage.and_then(|s| s.get_string("log_volume")).as_deref().is_none_or(|v| v == "1");
-    // The language the listener picked, or the phone's own (the system locale).
+    // The language the listener picked, or the phone's own (the system locale). It was
+    // already handed to the translator before the window opened (see `android_main`).
     let language = cc.storage.and_then(|s| s.get_string("language")).filter(|l| !l.is_empty());
 
     let (audio_tx, audio_rx) = unbounded();

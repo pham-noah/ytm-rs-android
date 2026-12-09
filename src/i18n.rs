@@ -79,7 +79,30 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 pub fn init(picked: Option<&str>) {
     let lang = resolve(picked);
     log::info!("language: {lang}");
-    let _ = ACTIVE.set(Active { lang: lang.parse().unwrap_or_else(|_| english()), pseudo: std::env::var_os(PSEUDO).is_some() });
+    let active = Active { lang: lang.parse().unwrap_or_else(|_| english()), pseudo: std::env::var_os(PSEUDO).is_some() };
+    // Whoever formats a message first fixes the language for the run, so init has to come
+    // before any: a start that logs this warning is showing a language nobody picked.
+    if ACTIVE.set(active).is_err() {
+        log::warn!("language: already taken by a message drawn before init, {lang} is not shown");
+    }
+}
+
+/// Picks this run's language before the window exists. The saved choice lives in eframe's
+/// own file, which eframe only hands over once it has a window — and the first message the
+/// app formats (the proxy line at start) fixes the language for the whole run, so the file
+/// has to be read directly for the one setting that matters this early.
+pub fn init_before_window(storage: &std::path::Path) {
+    init(picked_in(storage).as_deref());
+}
+
+/// The language saved in eframe's storage file, if any: the file is a map of strings, one
+/// setting per line.
+fn picked_in(storage: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(storage).ok()?;
+    let line = text.lines().find(|l| l.trim_start().starts_with("\"language\":"))?;
+    let value = line.split_once(':')?.1.trim().trim_end_matches(',').trim();
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// The language a start with `picked` shows (see [`init`]).
@@ -92,7 +115,10 @@ fn english() -> LanguageIdentifier {
 }
 
 fn active() -> &'static Active {
-    ACTIVE.get_or_init(|| Active { lang: english(), pseudo: false })
+    ACTIVE.get_or_init(|| {
+        log::warn!("language: a message was drawn before init, showing English");
+        Active { lang: english(), pseudo: false }
+    })
 }
 
 /// The language this run shows (one of [`LANGUAGES`]).

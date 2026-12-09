@@ -179,11 +179,14 @@ fn mini_player(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
 
 /// The four places the tabs go, and which one the app is in.
 fn tab_items(app: &App) -> [(char, &'static str, Page, bool); 4] {
+    // Settings opens over the page, so while it is open it is the tab selected and the page
+    // under it is not — the same rule the desktop's sidebar follows.
+    let page = !app.settings_open;
     [
-        (icon::HOUSE, "Home", Page::Home, app.page == Page::Home),
-        (icon::COMPASS, "Explore", Page::Explore, app.page == Page::Explore),
-        (icon::LIBRARY, "Library", Page::Library(LibTab::Playlists), matches!(app.page, Page::Library(_))),
-        (icon::SETTINGS, "Settings", Page::Settings, app.page == Page::Settings),
+        (icon::HOUSE, crate::tr!("settings-home"), Page::Home, page && app.page == Page::Home),
+        (icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, page && app.page == Page::Explore),
+        (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), page && matches!(app.page, Page::Library(_))),
+        (icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open),
     ]
 }
 
@@ -272,6 +275,8 @@ pub(super) fn pull(ui: &Ui, at_top: bool) -> Pull {
             if progress >= 1.0 && !ctx.data(|d| d.get_temp::<bool>(latch).unwrap_or(false)) {
                 ctx.data_mut(|d| d.insert_temp(latch, true));
                 ctx.data_mut(|d| d.insert_temp(stamp, now));
+                // The pull has taken: the phone says so under the finger as the ring fills.
+                super::widgets::tick(super::widgets::Buzz::Key);
                 fired = true;
             }
         }
@@ -604,7 +609,11 @@ pub(super) fn card_width(ui: &Ui, desktop: f32, gap: f32) -> f32 {
     if landscape(ui.ctx()) {
         // The budget is height: an art as tall as what's left of the shelf leaves nothing for
         // the name under it, so the card is whatever fits minus the two lines that follow.
-        return ((ui.available_width() - gap * 3.0) / 4.0).floor().min(desktop * 0.5);
+        let by_width = ((ui.available_width() - gap * 3.0) / 4.0).floor().min(desktop * 0.5);
+        // A card is its art plus the room its name (up to two lines) and subtitle take: the
+        // art gives that room up instead of the second line being cut by the shelf.
+        let by_height = ui.available_height() - super::widgets::card_text_height_most(ui);
+        return by_width.min(by_height.max(96.0));
     }
     ((ui.available_width() - gap) / 2.0).floor().min(desktop + 40.0)
 }

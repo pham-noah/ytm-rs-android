@@ -49,6 +49,24 @@ public final class Bridge {
 
     // ------------------------------------------------------------ Rust → Java
 
+    /**
+     * A tick under the finger, where the phone can give one: a hold that opens a menu, a pull
+     * that starts a refresh, a row picked up to be moved (the numbers are Rust's Buzz). Which
+     * of Android's kinds each one gets is the only decision here; the phone's own haptics
+     * setting decides whether anything is felt at all.
+     */
+    public static void haptic(int buzz) {
+        main.post(() -> {
+            Activity a = visibleActivity();
+            if (a == null) return;
+            int kind;
+            if (buzz == 1) kind = android.view.HapticFeedbackConstants.LONG_PRESS;
+            else if (buzz == 2) kind = android.view.HapticFeedbackConstants.CONTEXT_CLICK;
+            else kind = android.view.HapticFeedbackConstants.VIRTUAL_KEY;
+            a.getWindow().getDecorView().performHapticFeedback(kind);
+        });
+    }
+
     /** Show Google's sign-in page; the result comes back through onLoginResult. */
     public static void startLogin(String url) {
         main.post(() -> {

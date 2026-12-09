@@ -1483,7 +1483,7 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1493,6 +1493,47 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
 ];
+
+/// Android keeps its fonts in one directory and its CJK scripts in one collection, whose
+/// faces differ only in the regional shape of shared Han characters. So the same rule as
+/// Windows applies, with a face index instead of a file: the UI language's script first.
+#[cfg(target_os = "android")]
+const DROID_CJK: &str = "/system/fonts/NotoSansCJK-Regular.ttc";
+
+/// The faces of `DROID_CJK`, in the order it stores them: JP, KR, SC, TC, HK.
+#[cfg(target_os = "android")]
+fn android_cjk_order(locale: &str) -> Option<[u32; 5]> {
+    let lower = locale.to_ascii_lowercase();
+    let tag = lower.as_str();
+    if tag.starts_with("zh-tw") || tag.starts_with("zh-hk") || tag.starts_with("zh-mo") || tag.starts_with("zh-hant") {
+        Some([3, 4, 2, 1, 0])
+    } else if tag == "zh" || tag.starts_with("zh-") {
+        Some([2, 3, 4, 1, 0])
+    } else if tag == "ja" || tag.starts_with("ja-") {
+        Some([0, 2, 3, 4, 1])
+    } else if tag == "ko" || tag.starts_with("ko-") {
+        Some([1, 0, 2, 3, 4])
+    } else {
+        None
+    }
+}
+
+/// Android fallbacks: the app ships Latin-only faces, and the phone has no `/usr/share/fonts`,
+/// so without this every CJK, Arabic, Indic or Thai string draws as boxes. Nothing else on the
+/// phone has to be installed — `/system/fonts` is readable by the app and these files are on
+/// every Android since 12.
+#[cfg(target_os = "android")]
+fn android_candidates() -> Vec<(&'static str, u32)> {
+    let order = android_cjk_order(&crate::i18n::current()).unwrap_or([0, 2, 3, 4, 1]);
+    let mut out: Vec<(&'static str, u32)> = order.iter().map(|&i| (DROID_CJK, i)).collect();
+    out.extend([
+        ("/system/fonts/NotoNaskhArabicUI-Regular.ttf", 0), // Arabic, Persian, Urdu
+        ("/system/fonts/NotoSansDevanagariUI-VF.ttf", 0),   // Hindi and its neighbours
+        ("/system/fonts/NotoSansThaiUI-Regular.ttf", 0),    // Thai, Lao
+        ("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf", 0), // arrows, dingbats
+    ]);
+    out
+}
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
 /// values when the font asks for them, else hhea).
@@ -1557,7 +1598,9 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     let system = SYSTEM.get_or_init(|| {
         #[cfg(windows)]
         let candidates = windows_candidates();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "android")]
+        let candidates = android_candidates();
+        #[cfg(all(not(windows), not(target_os = "android")))]
         let candidates = CANDIDATES;
         std::array::from_fn(|w| {
             candidates

@@ -138,6 +138,9 @@ fn main() -> eframe::Result {
     trim_heap_periodically();
     update::clean_portable();
     stream::init_dev_hooks();
+    // Before anything formats a message: the proxy line below does, and that fixes the
+    // language for the run. eframe hands the saved settings over later than this.
+    i18n::init_before_window(&data_dir().join("app.ron"));
     proxy::init(&data_dir());
     rtss::init(&data_dir());
 
@@ -211,8 +214,8 @@ fn main() -> eframe::Result {
                 let _ = renderer::save(&data_dir(), renderer::Renderer::Wgpu);
             }
             let language = cc.storage.and_then(|storage| storage.get_string("language")).filter(|l| !l.is_empty());
-            // Set the locale before any background work can format its first message.
-            i18n::init(language.as_deref());
+            // The language was handed to the translator before the window opened; this is
+            // the choice again for the Settings row.
 
             let ctx = cc.egui_ctx.clone();
             theme::install_style(&ctx);

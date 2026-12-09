@@ -98,6 +98,9 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
             *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
+            // The row is off its place: the phone answers, so a drag that started is known to
+            // have started before it has moved anywhere.
+            super::widgets::tick(super::widgets::Buzz::Grab);
         }
     }
     // The picked-up row stays dimmed in its old place.
