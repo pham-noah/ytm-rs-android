@@ -10,8 +10,15 @@ cd "$(dirname "$0")/.."
 
 export ANDROID_HOME="${ANDROID_HOME:-C:/Users/Noah/AppData/Local/Android/Sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
-export JAVA_HOME="${JAVA_HOME:-C:/Program Files/Android/Android Studio/jbr}"
-export LIBCLANG_PATH="${LIBCLANG_PATH:-C:/tmp/libclang/clang/native}"
+export JAVA_HOME="${YTM_JAVA_HOME:-C:/Program Files/Android/Android Studio/jbr}"
+# bindgen needs libclang, and the machine's own Python clang package is usually where it is
+# when there is no LLVM install. A path that isn't there fails every build at bindgen with a
+# message about clang.dll, so fall back to the package.
+LIBCLANG_LIKELY="$(ls -d "$LOCALAPPDATA"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1)"
+export LIBCLANG_PATH="${LIBCLANG_PATH:-$LIBCLANG_LIKELY}"
+if [ ! -f "$LIBCLANG_PATH/libclang.dll" ] && [ -n "$LIBCLANG_LIKELY" ]; then
+  export LIBCLANG_PATH="$LIBCLANG_LIKELY"
+fi
 PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/windows-x86_64"
 export CC_x86_64_linux_android="$PRE/bin/x86_64-linux-android33-clang.cmd"
 export AR_x86_64_linux_android="$PRE/bin/llvm-ar.exe"
