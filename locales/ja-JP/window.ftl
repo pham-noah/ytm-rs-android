@@ -51,3 +51,12 @@ palette-actions = 操作
 palette-title = コマンド パレット
 palette-search = ページ、設定、プレイリスト、操作を検索
 palette-search-for = 「{ $query }」を検索
+
+## Added later
+
+window-more-changes =
+    { $count ->
+       *[other] ほか { $count } 件の変更
+    }
+window-package-rpm = 新しい .rpm をダウンロードして、この版の上にインストールしてください。Fedora なら sudo dnf install、openSUSE なら sudo zypper install --oldpackage --allow-unsigned-rpm です。
+widget-delete-download = ダウンロード フォルダーから削除

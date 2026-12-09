@@ -58,3 +58,11 @@ jam-queue-limit = キューは上限の { $count } 曲です。1 曲再生され
 jam-explicit-skipped = { $name } が追加した E マーク付きの曲をスキップしました
 jam-guest-added = { $name } が「{ $title }」を追加しました
 jam-guest-queued-next = { $name } が「{ $title }」を次の曲に追加しました
+
+## Added later
+
+jam-order-added = 追加した順
+jam-order-added-desc = 曲の順番はそのままで、新しい曲はこれまでどおりの位置に入ります。
+jam-order-by-listener = 参加者ごと
+jam-order-by-listener-desc = 参加者全員の曲が 1 曲ずつ交代でかかります。あとから追加した曲も順番に加わります。
+jam-shuffle-once = 一度シャッフルする

@@ -976,13 +976,26 @@ pub(super) fn title_size(ctx: &egui::Context, desktop: f32) -> f32 {
 }
 
 impl App {
-    /// The phone's Back: closes a dialog or now playing, else goes back a page. False when
-    /// there's nowhere back to go (the app then goes to the background, as Home does).
+    /// The phone's Back: closes what is lying over the page, else goes back a page. False
+    /// when there is nothing left to close (the app then leaves, as Home does).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn phone_back(&mut self, ctx: &egui::Context) -> bool {
         if self.dialog.is_some() {
             self.dialog = None;
-        } else if self.np_open || !self.back.is_empty() {
+        } else if self.settings_open && self.settings_page {
+            // Settings is a sheet of categories, and a category is a page of its own: Back
+            // returns to the list before it leaves Settings.
+            self.settings_page = false;
+        } else if self.queue_open && !self.np_open {
+            // The queue floats over the page in a narrow window; on the phone it is a
+            // drawer over whatever page is below it.
+            self.queue_open = false;
+        } else if self.np_open
+            || self.settings_open
+            || self.fullscreen
+            || self.search_all_shown().is_some()
+            || !self.back.is_empty()
+        {
             self.nav_back(ctx);
         } else {
             return false;

@@ -123,3 +123,36 @@ transfer-progress-searching = 検索済み
 transfer-reviewing-doubtful = 曖昧な候補を確認中
 transfer-review-picked = 選択済み
 transfer-review-kept = 維持
+
+## Added later
+
+transfer-liked-songs = 高評価した曲
+transfer-step-what = コピーするもの
+transfer-step-where = コピー先
+transfer-step-new-playlist = 新しい YouTube Music プレイリスト
+transfer-checking-liked = 高評価した曲を確認しています
+transfer-waiting-for-likes = アプリでの高評価の変更が終わるのを待っています
+transfer-error-save-sign-in = Spotify のサインインを保存できませんでした: { $error }
+transfer-error-read-library = Spotify のライブラリを読み込めませんでした: { $error }
+transfer-error-progress-saved = { $error }。進み具合は保存してあります。もう一度実行すると、止まったところから続きます。
+transfer-error-account-changed = 停止しました: YouTube Music のアカウントかチャンネルが変わりました
+transfer-error-liked-signed-out = 高評価した曲をコピーするには Spotify にサインインしてください
+transfer-error-not-searched =
+    { $count ->
+       *[other] { $count } 曲を検索できませんでした (接続がないか、YouTube Music がリクエストを制限しています)
+    }
+transfer-error-none-found = YouTube Music ではどの曲も見つかりませんでした
+transfer-error-signed-out = YouTube Music がサインアウトしました。もう一度サインインしてから試してください
+transfer-error-create = プレイリストを作成できませんでした
+transfer-error-add = プレイリストに曲を追加できませんでした
+transfer-error-read-liked = 高評価した曲を読み込めませんでした
+transfer-error-not-answering = 高評価にできませんでした: YouTube Music が応答しなくなりました
+transfer-error-like = 高評価にできませんでした
+transfer-error-not-spotify-link = open.spotify.com のリンクではありません
+transfer-error-not-playlist-link = プレイリストのリンクではありません
+transfer-error-not-spotify-playlist = Spotify のプレイリストのリンクではありません
+transfer-error-playlist-not-found = Spotify でそのプレイリストが見つかりませんでした。非公開なら、先に Spotify にサインインしてください
+transfer-error-no-songs = その Spotify のプレイリストには曲がありません
+transfer-error-library-sign-in = Spotify がライブラリを返しませんでした。もう一度 Spotify にサインインしてください
+transfer-error-liked-sign-in = Spotify が高評価した曲を返しませんでした。もう一度 Spotify にサインインしてください
+transfer-error-expired = Spotify のサインインの有効期限が切れました。もう一度 Spotify にサインインしてください

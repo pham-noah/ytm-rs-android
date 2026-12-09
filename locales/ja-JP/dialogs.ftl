@@ -48,3 +48,12 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = それでも追加
 dialog-skip-duplicates = 重複をスキップ
+
+## Added later
+
+dialog-search-playlists = プレイリストを検索
+dialog-no-credits = この曲には YouTube Music にクレジットがありません。クレジットがあるのは曲だけで、動画にはありません。
+dialog-credits-failed = クレジットを読み込めませんでした。
+dialog-picture = 画像
+dialog-change-picture = 画像を変更
+dialog-remove-picture = 削除

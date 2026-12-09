@@ -59,3 +59,13 @@ nav-no-uploads = まだアップロードがありません
 nav-open-folder = フォルダを開く
 nav-offline-downloads = この PC に保存した曲です。ファイルから再生するため、オフラインでもログインせずに聴けます。
 nav-no-downloads = まだダウンロードがありません。曲は ⋮ メニューから、アルバムやプレイリストは各ページからダウンロードできます。
+
+## Added later
+
+nav-resize-sidebar = サイドバーの幅を変える
+nav-offline = オフラインです
+nav-offline-proxy = 接続できません
+nav-more-releases = そのほかのリリース
+nav-kept-playlists = 保存したプレイリスト
+nav-all-downloads = すべてのダウンロード
+nav-offline-track-missing = ファイルがありません

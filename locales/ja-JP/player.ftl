@@ -61,3 +61,25 @@ player-sleep-timer = スリープタイマー
 player-sleep-off = オフ
 player-sleep-minutes = { $minutes } 分
 player-sleep-song-end = 曲の終わり
+
+## Added later
+
+player-related = 関連する曲
+player-loading-related = 関連する曲を読み込み中…
+player-no-related = この曲に合う曲は見つかりませんでした
+player-related-load-failed = 関連する曲を読み込めませんでした
+player-copy-lyric-line = 行をコピー
+player-copy-lyrics = 歌詞をコピー
+player-lyric-line-copied = 行をコピーしました
+player-lyrics-copied = 歌詞をコピーしました
+player-lyrics-original-retimed = 原曲に合わせて作り直したタイミング
+player-lyrics-written-by = 作詞: { $name }
+player-lyrics-written-by-several = 作詞: { $names }、{ $last }
+player-pitch-semitones =
+    { $count ->
+        [one] { $pitch } 半音
+       *[other] { $pitch } 半音
+    }
+player-reverb-amount = リバーブ { $percent }%
+player-song-explicit = { $title } (Explicit)
+player-speed-pitch-details = { $name } · { $details }

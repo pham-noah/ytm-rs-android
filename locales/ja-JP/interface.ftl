@@ -88,3 +88,14 @@ ui-custom-order = カスタム順
 ui-newest-first = 新しい順
 ui-oldest-first = 古い順
 ui-recent = 最近
+
+## Added later
+
+ui-loop-start = ここからループ
+ui-loop-end = ここまでループ
+ui-loop-stop = ループをやめる
+ui-move-up = 上へ移動
+ui-move-down = 下へ移動
+ui-song-info = 曲の情報
+downloads-total = { $n } 件をダウンロード済み · { $size }
+downloads-delete = ダウンロードから削除
