@@ -28,13 +28,14 @@ if [[ -z "${JAVA_HOME:-}" && -d "C:/Program Files/Android/Android Studio/jbr" ]]
     export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"
 fi
 # The NDK is whichever one is installed here, not a number from a machine that is gone.
-ndk="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)}"
+ndk="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)}"
 prebuilt="$ndk/toolchains/llvm/prebuilt/windows-x86_64"
 [[ -d "$prebuilt" ]] || prebuilt="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 export ANDROID_NDK_HOME="$ndk"
 # bindgen wants libclang; Windows has no system one, so fall back to the Python clang package.
-# LOCALAPPDATA does not exist off Windows, and `set -u` would end the script here.
-LIBCLANG_LIKELY="$(ls -d "${LOCALAPPDATA:-/nonexistent}"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1)"
+# LOCALAPPDATA does not exist off Windows, and `set -u` would end the script here. `|| true`
+# matters too: `ls` with no match exits 2, and pipefail + set -e make that the script's exit.
+LIBCLANG_LIKELY="$(ls -d "${LOCALAPPDATA:-/nonexistent}"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1 || true)"
 if [ -n "$LIBCLANG_LIKELY" ] && [ -f "$LIBCLANG_LIKELY/libclang.dll" ]; then
     export LIBCLANG_PATH="$LIBCLANG_LIKELY"
 fi
