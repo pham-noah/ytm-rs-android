@@ -32,10 +32,10 @@ ndk="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | t
 prebuilt="$ndk/toolchains/llvm/prebuilt/windows-x86_64"
 [[ -d "$prebuilt" ]] || prebuilt="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 export ANDROID_NDK_HOME="$ndk"
-# bindgen wants libclang.dll; the Python clang package carries one on a machine without LLVM.
-LIBCLANG_LIKELY="$(ls -d "$LOCALAPPDATA"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1)"
-export LIBCLANG_PATH="${LIBCLANG_PATH:-$LIBCLANG_LIKELY}"
-if [ ! -f "$LIBCLANG_PATH/libclang.dll" ] && [ -n "$LIBCLANG_LIKELY" ]; then
+# bindgen wants libclang; Windows has no system one, so fall back to the Python clang package.
+# LOCALAPPDATA does not exist off Windows, and `set -u` would end the script here.
+LIBCLANG_LIKELY="$(ls -d "${LOCALAPPDATA:-/nonexistent}"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1)"
+if [ -n "$LIBCLANG_LIKELY" ] && [ -f "$LIBCLANG_LIKELY/libclang.dll" ]; then
     export LIBCLANG_PATH="$LIBCLANG_LIKELY"
 fi
 
