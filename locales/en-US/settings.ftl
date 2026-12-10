@@ -458,6 +458,12 @@ settings-draw-with = Draw with { $api }
 settings-renderer-restart-desc = The app draws with the new renderer from the next start.
 settings-disable-rtss = Disable RTSS overlay
 settings-disable-rtss-desc = Ask RivaTuner Statistics Server not to show its FPS and hardware overlay over this window.
+settings-settings-file = Settings file
+settings-settings-file-desc = Save your preferences to a file, or bring them in from one, e.g. on another computer. Your sign-in and account aren't in it, nor this computer's window, audio device and download folder. Importing restarts the app.
+settings-export-settings = Export…
+settings-import-settings = Import…
+settings-export-settings-title = Export settings
+settings-import-settings-title = Import settings
 settings-rtss-restart-desc = The RTSS overlay setting takes effect from the next start.
 
 ## Downloads
@@ -469,6 +475,8 @@ settings-change = Change
 settings-open = Open
 settings-download-liked = Download liked songs
 settings-download-liked-desc = Songs you like are downloaded right away. When this is switched on, and each time the app starts, the liked songs not downloaded yet are too. Signed in only; about 4 MB a song.
+settings-kept-cleanup = Delete songs that leave kept playlists
+settings-kept-cleanup-desc = Deletes a song's file when it leaves a playlist kept downloaded, or is unliked with Download liked songs on. Songs you downloaded yourself or another kept playlist has stay, as do songs downloaded before this was on.
 settings-folder-per-list = Put albums and playlists in their own folder
 settings-folder-per-list-desc = Downloading an album or playlist from its page or menu saves its songs in a folder named after it. Songs downloaded already stay where they are.
 settings-file-lyrics = Lyrics in the file
