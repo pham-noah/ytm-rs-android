@@ -730,9 +730,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
         } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
-    } else if super::mobile::phone(ui.ctx()) {
+    } else if super::mobile::phone(ui.ctx()) && app.np_tab != NpTab::Art {
         // A phone panel takes the page whole: the bar above it already carries the cover and
-        // the name, and a cover column beside a queue left the rows three dots wide.
+        // the name, and a cover column beside a queue left the rows three dots wide. The
+        // artwork view is no panel, so it keeps its cover; skipping it left a blank page.
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
         widgets::preload_cover(ui.ctx(), &track.thumbs, px);
         content
