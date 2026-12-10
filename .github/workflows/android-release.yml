@@ -114,8 +114,11 @@ jobs:
             # build-tools renames this line between releases ("Signer #1 certificate SHA-256
             # digest" → "V2 Signer: certificate SHA-256 digest"), so match both and print what is there.
             echo "$certs" | grep -iE "certificate (DN|SHA-256)|signer #1" || true
-            echo "$certs" | grep -qi "D3:A6:27:EC:71:60:E7:F6" || {
-              echo "::error::$apk is not signed with the app's key"; exit 1; }
+            # Compare in one form: apksigner prints "d3a627ec7160e7f6…" with no colons where older
+            # build-tools printed "d3:a6:27:ec:…", so strip punctuation from both sides.
+            if ! echo "$certs" | tr 'A-F' 'a-f' | tr -d ':' | grep -q "d3a627ec7160e7f6"; then
+              echo "::error::$apk is not signed with the app's key"; exit 1
+            fi
           done
           test "$found" -ge 1 || { echo "::error::no APK in dist/"; exit 1; }
 
