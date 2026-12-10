@@ -13,6 +13,32 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 [[ -f "$HOME/.local/opt/android-env.sh" ]] && source "$HOME/.local/opt/android-env.sh"
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+    if [[ -d "C:/Users/Noah/AppData/Local/Android/Sdk" ]]; then
+        ANDROID_HOME="C:/Users/Noah/AppData/Local/Android/Sdk"
+    elif [[ -n "${ANDROID_SDK_ROOT:-}" ]]; then
+        ANDROID_HOME="$ANDROID_SDK_ROOT"
+    else
+        ANDROID_HOME="$HOME/Android/Sdk"
+    fi
+fi
+export ANDROID_HOME
+# The machine's own java is 25, which Gradle's Groovy cannot load; Studio's jbr is 21.
+if [[ -z "${JAVA_HOME:-}" && -d "C:/Program Files/Android/Android Studio/jbr" ]]; then
+    export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"
+fi
+# The NDK is whichever one is installed here, not a number from a machine that is gone.
+ndk="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)}"
+prebuilt="$ndk/toolchains/llvm/prebuilt/windows-x86_64"
+[[ -d "$prebuilt" ]] || prebuilt="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+export ANDROID_NDK_HOME="$ndk"
+# bindgen wants libclang.dll; the Python clang package carries one on a machine without LLVM.
+LIBCLANG_LIKELY="$(ls -d "$LOCALAPPDATA"/Programs/Python/*/Lib/site-packages/clang/native 2>/dev/null | head -1)"
+export LIBCLANG_PATH="${LIBCLANG_PATH:-$LIBCLANG_LIKELY}"
+if [ ! -f "$LIBCLANG_PATH/libclang.dll" ] && [ -n "$LIBCLANG_LIKELY" ]; then
+    export LIBCLANG_PATH="$LIBCLANG_LIKELY"
+fi
+
 
 profile="${1:-debug}"
 install=false
@@ -34,10 +60,15 @@ default_abis="arm64-v8a x86_64"
 for abi in ${ABIS:-$default_abis}; do targets+=(-t "$abi"); done
 # Libraries from an earlier build for other ABIs would end up in the APK too.
 rm -rf "$here/app/src/main/jniLibs"
-cargo ndk "${targets[@]}" -P 33 -o "$here/app/src/main/jniLibs" build --lib "${cargo_flags[@]}"
+# cargo-ndk is a native binary: an /f/... path becomes F:\f\... — give it Windows paths.
+here_win="$(cygpath -m "$here" 2>/dev/null || echo "$here")"
+cargo ndk "${targets[@]}" -P 33 -o "$here_win/app/src/main/jniLibs" build --lib "${cargo_flags[@]}"
 # Debug info would make the APK over a gigabyte; the symbols stay for readable crash logs.
-strip="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
-"$strip" --strip-debug "$here"/app/src/main/jniLibs/*/libytm_rs.so
+# llvm-strip is a native binary: hand it Windows-style paths, not the shell's /f/... ones.
+strip="$prebuilt/bin/llvm-strip"
+for so in "$here_win"/app/src/main/jniLibs/*/libytm_rs.so; do
+    "$strip" --strip-debug "$so"
+done
 
 cd "$here"
 apk="$here/app/build/outputs/apk/$profile/app-$profile.apk"
