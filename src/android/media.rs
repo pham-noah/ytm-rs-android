@@ -31,6 +31,9 @@ pub enum MediaControlEvent {
     Previous,
     Stop,
     SetPosition(MediaPosition),
+    /// A row of the up-next tree, picked in a browser (Android Auto, Wear, a car): the
+    /// queue index it stands for.
+    PlayAt(usize),
 }
 
 /// See the desktop's: play and pause straight to the player, so a headset's press takes
@@ -99,12 +102,14 @@ pub struct Media {
     /// so only changes and jumps (a seek, a new song) need sending.
     sent: Option<(bool, Duration, Instant)>,
     track: Option<Track>,
+    /// The up-next list last handed to the browser tree, so it's only sent when it changes.
+    queue_sig: Option<u64>,
 }
 
 impl Media {
     pub fn new(_hwnd: Option<*mut std::ffi::c_void>, tx: Sender<MediaControlEvent>, direct: Direct, wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
         *HANDLER.lock().unwrap() = Some((tx, direct.clone(), Arc::new(wake)));
-        Some(Self { direct, sent: None, track: None })
+        Some(Self { direct, sent: None, track: None, queue_sig: None })
     }
 
     /// See `Direct::set_open`.
@@ -122,6 +127,26 @@ impl Media {
             len: secs.map(|s| Duration::from_secs(s as u64)),
         });
         self.show();
+    }
+
+    /// The up-next list the media browser (Android Auto, Wear, a car's screen) shows.
+    /// Each row is (its index in the queue, video id, title, artist); picked, it comes
+    /// back as `Bridge.onQueuePlay`. Only what changed is sent.
+    pub fn set_queue(&mut self, items: &[(usize, String, String, String)]) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        items.hash(&mut h);
+        let sig = h.finish();
+        if self.queue_sig == Some(sig) {
+            return;
+        }
+        self.queue_sig = Some(sig);
+        let rows: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(i, id, title, artist)| serde_json::json!({ "i": i, "id": id, "t": title, "a": artist }))
+            .collect();
+        let json = serde_json::Value::Array(rows).to_string();
+        call("setQueue", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, &json)?]));
     }
 
     /// The song's cover as a local file, once downloaded (where the session can't fetch it).
@@ -192,6 +217,15 @@ impl Media {
     pub fn resend_shuffle(&mut self) {}
 
     pub fn resend_repeat(&mut self) {}
+}
+
+/// `Bridge.onQueuePlay(index)`: a song picked in the browser's up-next tree.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onQueuePlay(_env: JNIEnv, _class: JClass, index: jint) {
+    if let Some((tx, _direct, wake)) = HANDLER.lock().unwrap().as_ref() {
+        let _ = tx.send(MediaControlEvent::PlayAt(index.max(0) as usize));
+        wake();
+    }
 }
 
 /// `Bridge.onMediaCommand(cmd, arg)`: a button on the lock screen, notification or a headset.

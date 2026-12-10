@@ -9,18 +9,24 @@ use super::App;
 impl App {
     /// Open the system file picker for songs to upload; it runs on its own thread.
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
-        let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            // Android: no picker yet (uploads are out of the port's scope).
-            #[cfg(target_os = "android")]
-            let files: Option<Vec<std::path::PathBuf>> = None;
-            #[cfg(not(target_os = "android"))]
-            let files = rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
-            if let Some(files) = files {
-                *slot.lock().unwrap() = Some(files);
-                ctx.request_repaint();
-            }
-        });
+        // The phone's own picker: it copies what is picked into the app's storage and
+        // answers through Bridge.onPickedUploads, which the frame loop uploads.
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            crate::android::pick_uploads();
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let files = rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
+                if let Some(files) = files {
+                    *slot.lock().unwrap() = Some(files);
+                    ctx.request_repaint();
+                }
+            });
+        }
     }
 
     /// Open the system file picker for a playlist's new picture; it runs on its own thread,
@@ -45,15 +51,27 @@ impl App {
         let (ok, skipped): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| {
             f.extension().and_then(|e| e.to_str()).is_some_and(|e| UPLOAD_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         });
-        if !self.logged_in {
-            self.toast(crate::tr!("status-sign-in-upload"));
-        } else if ok.is_empty() {
+        log::info!("upload: {} file(s), signed in: {}", ok.len(), self.logged_in);
+        if ok.is_empty() {
             if !skipped.is_empty() {
                 self.toast(crate::tr!("status-upload-formats"));
             }
-        } else {
+        } else if self.logged_in {
             self.toast(crate::tr!("status-uploading", count = ok.len()));
             self.backend.request(Req::Upload(ok));
+        } else {
+            // Signed out there is no account to upload to, so the songs stay on this
+            // phone: added to the saved songs and played from their own files, offline.
+            let added = crate::downloads::adopt(&ok);
+            if added > 0 {
+                self.toast(crate::tr!("status-saved-local", count = added));
+                self.reload_downloads();
+            } else if !skipped.is_empty() {
+                self.toast(crate::tr!("status-upload-formats"));
+            } else {
+                // Picked a folder whose songs are here already: nothing to copy.
+                self.toast(crate::tr!("status-already-local"));
+            }
         }
     }
 

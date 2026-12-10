@@ -69,6 +69,20 @@ final class Player {
             @Override public void onSkipToPrevious() { command("session previous", Bridge.CMD_PREVIOUS, 0); }
             @Override public void onStop() { command("session stop", Bridge.CMD_PAUSE, 0); }
             @Override public void onSeekTo(long pos) { command("session seek", Bridge.CMD_SEEK, pos); }
+            // A row picked in the media browser (Android Auto, Wear, a car): "resume", or
+            // the index of a row of "Up next" (see PlaybackService.onLoadChildren).
+            @Override public void onPlayFromMediaId(String id, android.os.Bundle extras) {
+                if (id == null) return;
+                if (id.equals("resume")) {
+                    command("session resume", Bridge.CMD_PLAY, 0);
+                } else if (id.startsWith("i")) {
+                    try {
+                        Bridge.onQueuePlay(Integer.parseInt(id.substring(1)));
+                    } catch (NumberFormatException e) {
+                        android.util.Log.w("ytm-rs", "browser: " + id + " is not a row");
+                    }
+                }
+            }
         });
         Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         session.setSessionActivity(PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE));

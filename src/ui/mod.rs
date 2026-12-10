@@ -2004,6 +2004,9 @@ impl App {
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
         let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
+        // Songs picked with the phone's own picker, already copied into the app.
+        #[cfg(target_os = "android")]
+        files.extend(crate::android::take_uploads());
         files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
         if !files.is_empty() {
             self.upload_files(files);
@@ -2022,6 +2025,17 @@ impl App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
             self.actions.push(Action::OpenLink(link, false));
+        }
+        // The launcher icon's shortcuts: a page named, or the last song played again.
+        #[cfg(target_os = "android")]
+        for target in crate::android::take_shortcuts() {
+            match target.as_str() {
+                "search" => self.actions.push(Action::Go(Page::Search(String::new()))),
+                "downloads" => self.actions.push(Action::Go(Page::Library(LibTab::Downloads))),
+                "liked" => self.actions.push(Action::Go(Page::Playlist(LIKED_MUSIC.to_owned()))),
+                "resume" => self.resume_on_open_pending = true,
+                other => log::warn!("shortcut: {other:?} is not one the app has"),
+            }
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);

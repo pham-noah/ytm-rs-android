@@ -183,7 +183,10 @@ impl ListFind {
             self.page = Some(page.clone());
             self.query.clear();
         }
-        if total < MIN_SONGS && self.query.is_empty() {
+        // Twelve rows is where a box earns its place on a desktop; on a phone the list is
+        // all there is, and a list too short to scroll is exactly what's hard to pick from.
+        let few = if super::mobile::phone(ui.ctx()) { 4 } else { MIN_SONGS };
+        if total < few && self.query.is_empty() {
             return false;
         }
         let w = ui.available_width().min(BOX_W);

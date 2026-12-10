@@ -97,6 +97,10 @@ impl App {
                 // The lock screen's progress bar: a phone's session sends this, and MPRIS's.
                 #[cfg(target_os = "android")]
                 MediaControlEvent::SetPosition(p) => self.seek_to(p.0),
+                // A song picked in the phone's browser tree (Auto, Wear): the row's index
+                // in the queue, played as the queue's own rows are.
+                #[cfg(target_os = "android")]
+                MediaControlEvent::PlayAt(i) => self.actions.push(Action::QueueJump(i)),
                 // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
                 #[cfg(not(target_os = "android"))]
                 MediaControlEvent::Raise => self.show_window(ctx),
@@ -926,7 +930,7 @@ impl App {
     /// Library › Downloads takes on the songs saved since it was read, at the top, from
     /// the index (no look at the other files). New files come first, so the picked rows
     /// move: the same songs stay picked.
-    fn reload_downloads(&mut self) {
+    pub(super) fn reload_downloads(&mut self) {
         let Some(old) = self.downloads.take() else { return self.read_downloads() };
         let (seen, mut new) = crate::downloads::saved_since(self.downloads_seen);
         self.downloads_seen = seen;

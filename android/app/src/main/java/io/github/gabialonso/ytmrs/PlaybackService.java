@@ -4,27 +4,51 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
+import android.media.MediaDescription;
+import android.media.browse.MediaBrowser;
+import android.media.browse.MediaBrowser.MediaItem;
+import android.os.Bundle;
 import android.os.IBinder;
+import android.service.media.MediaBrowserService;
 import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Keeps the process in the foreground while music plays, so Android doesn't stop it
  * with the screen off, and shows the media notification. While paused the notification
  * stays (and can be swiped away) but the service is no longer in the foreground.
+ *
+ * <p>It is the app's media browser too: Android Auto, Wear, a car's screen and anything
+ * else that speaks {@code MediaBrowser} see "Up next" — the queue from the song playing
+ * down — and can pick a row, which plays it here. Rust hands the list over as JSON
+ * ({@link Bridge#setQueue}); a pick comes back as {@link Bridge#onQueuePlay}.
  */
-public class PlaybackService extends Service {
+@SuppressWarnings("deprecation") // android.media.browse has no framework replacement; androidx is not linked in.
+public class PlaybackService extends MediaBrowserService {
     private static final String TAG = "ytm-rs";
     private static final String CHANNEL = "playback";
     private static final int ID = 1;
     private static final String ACTION_PREVIOUS = "previous", ACTION_PLAY = "play", ACTION_PAUSE = "pause",
             ACTION_NEXT = "next", ACTION_DISMISSED = "dismissed";
 
+    /** The browser's two nodes: the queue, and the song that was playing. */
+    static final String NODE_ROOT = "root", NODE_QUEUE = "queue", ITEM_RESUME = "resume";
+
     private static PlaybackService running;
+
+    /** The up-next rows, as the browser asked for them last (Rust sends them on each song). */
+    private static volatile List<MediaItem> queue = Collections.emptyList();
+
 
     /** Bring the service and notification in line with the player. */
     static void sync(Context c) {
@@ -45,9 +69,72 @@ public class PlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         running = this;
+        // What a browser talks to: the same session the notification and lock screen use,
+        // so its play/pause/next and this service's are one.
+        setSessionToken(Player.get(this).session.getSessionToken());
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
+    }
+
+    /** The up-next rows from Rust: {@code [{"i":index,"id":video id,"t":title,"a":artist}]}. */
+    static void setQueue(String json) {
+        List<MediaItem> rows = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int n = 0; n < arr.length(); n++) {
+                JSONObject o = arr.getJSONObject(n);
+                MediaDescription d = new MediaDescription.Builder()
+                        .setMediaId("i" + o.getInt("i"))
+                        .setTitle(o.optString("t"))
+                        .setSubtitle(o.optString("a"))
+                        .build();
+                rows.add(new MediaItem(d, MediaItem.FLAG_PLAYABLE));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "browser: " + e);
+        }
+        queue = Collections.unmodifiableList(rows);
+        Log.i(TAG, "browser: " + rows.size() + " up next");
+        PlaybackService s = running;
+        if (s != null) s.notifyChildrenChanged(NODE_QUEUE);
+    }
+
+    // ------------------------------------------------------------ the media browser
+
+    @Override
+    public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        // Nothing private is exposed through the tree: song titles the session already
+        // shows, and no library. Any client (Auto, Wear, our own) may root it.
+        Log.i(TAG, "browser: root for " + clientPackageName);
+        return new BrowserRoot(NODE_ROOT, null);
+    }
+
+    @Override
+    public void onLoadChildren(String parentId, Result<List<MediaItem>> result) {
+        List<MediaItem> out = new ArrayList<>();
+        if (NODE_ROOT.equals(parentId)) {
+            if (!queue.isEmpty()) {
+                MediaDescription upNext = new MediaDescription.Builder()
+                        .setMediaId(NODE_QUEUE)
+                        .setTitle(getString(R.string.browser_up_next))
+                        .setSubtitle(getResources().getQuantityString(R.plurals.browser_up_next_count, queue.size(), queue.size()))
+                        .build();
+                out.add(new MediaItem(upNext, MediaItem.FLAG_BROWSABLE));
+            }
+            MediaDescription resume = new MediaDescription.Builder()
+                    .setMediaId(ITEM_RESUME)
+                    .setTitle(getString(R.string.browser_resume))
+                    .build();
+            out.add(new MediaItem(resume, MediaItem.FLAG_PLAYABLE));
+        } else if (NODE_QUEUE.equals(parentId)) {
+            out.addAll(queue);
+        }
+        // Detached first: a client that subscribed stays subscribed, and the rows it asked
+        // for arrive now as well as on every `notifyChildrenChanged`.
+        result.detach();
+        Log.i(TAG, "browser: children of " + parentId + ": " + out.size());
+        result.sendResult(out);
     }
 
     @Override
@@ -135,10 +222,5 @@ public class PlaybackService extends Service {
     public void onDestroy() {
         running = null;
         super.onDestroy();
-    }
-
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
     }
 }

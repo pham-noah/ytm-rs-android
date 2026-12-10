@@ -18,6 +18,11 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
+        <!-- Android Auto: the app has a media browser (see PlaybackService). -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- The egui app (NativeActivity runs libytm_rs.so's android_main). Rotating or
              a keyboard appearing must not restart it: the player lives in the process. -->
         <activity
@@ -31,6 +36,27 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A link clicked anywhere (a song, a playlist, a Jam invite) opens it here;
+                 the Rust side parses it (src/link.rs). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="music.youtube.com" />
+                <data android:scheme="https" android:host="youtube.com" />
+                <data android:scheme="https" android:host="www.youtube.com" />
+                <data android:scheme="https" android:host="m.youtube.com" />
+                <data android:scheme="https" android:host="youtu.be" />
+                <data android:scheme="ytm-rs" />
+            </intent-filter>
+            <!-- "Share" from YouTube Music, or any app: the shared text carries a link. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Long-pressing the icon: Resume, Search, Liked music, Downloads. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <activity
@@ -48,10 +74,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- Playback, and the app's media browser: Android Auto, Wear and a car's screen
+             bind this for "Up next" (see PlaybackService). Exported because they are other
+             apps; the tree holds only the queue's titles. -->
         <service
             android:name=".PlaybackService"
-            android:exported="false"
+            android:exported="true"
             android:stopWithTask="true"
-            android:foregroundServiceType="mediaPlayback" />
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

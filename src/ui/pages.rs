@@ -369,20 +369,21 @@ fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &
 /// `busy`: it can't be sorted for now; `sorting`: because a sort of it is under way.
 #[allow(clippy::too_many_arguments)]
 fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool) {
-    let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    // On a phone the row starts at the left with Sort, the find box filling what is left of
+    // it: a right-aligned button alone on a line reads as floating.
+    let left = !right || super::mobile::phone(ui.ctx());
+    let layout = if left { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
     // A row of its own height: on a line of its own (under the page's buttons) the rest of
     // the page's height would be taken, with the row centred in it.
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), layout, |ui| {
-        if right {
-            find_field(ui, find, sel, page, tracks);
-        }
+        // The Sort button goes in first: it keeps its whole width, and the find box takes
+        // what is left. Drawn the other way round, on a phone the two together are wider
+        // than the row and the button lands on top of the box (or of the pills beside it).
         match page {
             Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts),
             _ => sort_pill(ui, find, page),
         }
-        if !right {
-            find_field(ui, find, sel, page, tracks);
-        }
+        find_field(ui, find, sel, page, tracks);
     });
 }
 
@@ -1707,8 +1708,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
-    // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    // Downloads are on this computer, and so is music added from the phone's own files;
+    // the rest is the account's.
+    if !app.logged_in && !matches!(tab, LibTab::Downloads | LibTab::Uploads) {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
         ui.add_space(12.0);
@@ -1738,25 +1740,43 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             }
             let Some(h) = &app.history else { return };
-            ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
+            find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h);
             ui.add_space(8.0);
             list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
         LibTab::Uploads => {
-            ui.horizontal(|ui| {
+            // The pills, and the find box under them where it has the whole width: sharing
+            // a row on a phone, the two are wider than the screen.
+            let actions = |ui: &mut Ui| {
                 if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
                     app.pick_uploads(ui.ctx());
                 }
                 if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                     app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
                 }
-                if let Some(up) = &app.uploads {
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
-                }
-            });
+            };
+            if super::mobile::phone(ui.ctx()) {
+                super::mobile::wrapped_or_scroll(ui, "uploads-actions", actions);
+            } else {
+                ui.horizontal(actions);
+            }
+            if let Some(up) = &app.uploads {
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
+            }
             ui.add_space(6.0);
-            ui.label(RichText::new(crate::tr!("nav-upload-drop")).font(theme::regular(13.0)).color(theme::text_dim()));
+            // A phone has nothing to drag files onto: the picker is how they get in.
+            #[cfg(target_os = "android")]
+            let hint = crate::tr!("nav-upload-pick");
+            #[cfg(not(target_os = "android"))]
+            let hint = crate::tr!("nav-upload-drop");
+            ui.label(RichText::new(hint).font(theme::regular(13.0)).color(theme::text_dim()));
             ui.add_space(12.0);
+            if !app.logged_in {
+                // Signed out the songs stay here, so say where they went rather than ask
+                // for a sign-in the picker doesn't need.
+                ui.label(RichText::new(crate::tr!("nav-upload-local")).font(theme::regular(13.0)).color(theme::text_dim()));
+                return;
+            }
             if app.uploads.is_none() {
                 placeholder(app, ui, now, 1, 48.0);
                 return;
@@ -1785,18 +1805,29 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(songs.clone()));
                     }
                 }
+                // A phone can't open the app's own storage in a file manager, so the button
+                // takes the songs already sitting in a folder of the phone's instead.
+                #[cfg(target_os = "android")]
+                if pill(ui, crate::tr!("nav-add-from-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
+                    crate::downloads::pick_folder(ui.ctx());
+                }
+                #[cfg(not(target_os = "android"))]
                 if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
                     crate::downloads::open_folder();
                 }
                 if !songs.is_empty() {
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
             };
             if super::mobile::phone(ui.ctx()) {
                 super::mobile::wrapped_or_scroll(ui, "downloads-actions", actions);
             } else {
                 ui.horizontal_wrapped(actions);
+            }
+            if !songs.is_empty() {
+                // Under the buttons, with the whole width: in the row, on a phone, the find
+                // box and Sort together are wider than the screen.
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
             }
             // What's on the phone, and how much of the phone it is: one stat per file, cached
             // against the set of files — not the count, which a replaced download leaves the
@@ -1836,11 +1867,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 app.actions.push(Action::CancelDownload(key));
             }
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(crate::tr!("nav-offline-downloads"))
-                    .font(theme::regular(13.0))
-                    .color(theme::text_dim()),
-            );
+            // What's here is on this phone: the wording says so, where a desktop's doesn't.
+            #[cfg(target_os = "android")]
+            let saved = crate::tr!("nav-offline-downloads-phone");
+            #[cfg(not(target_os = "android"))]
+            let saved = crate::tr!("nav-offline-downloads");
+            ui.label(RichText::new(saved).font(theme::regular(13.0)).color(theme::text_dim()));
             ui.add_space(12.0);
             if songs.is_empty() {
                 ui.add_space(20.0);
@@ -1873,8 +1905,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(liked.clone()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 });
+                // The find box under the buttons, where it has the row to itself.
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 ui.add_space(10.0);
             }
             list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
@@ -1896,14 +1929,22 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
             };
             let page = &app.page;
+            // Sort shares the row only where there is room for it: on a phone its longest
+            // label would be drawn over the button beside it.
+            let wide = ui.available_width() >= SORT_W + 140.0;
             ui.horizontal(|ui| {
                 if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
-                if !cards.is_empty() {
+                if !cards.is_empty() && wide {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
                 }
             });
+            if !cards.is_empty() && !wide {
+                // No room beside them, so it gets the line under them.
+                let layout = egui::Layout::right_to_left(egui::Align::Center);
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), layout, |ui| sort_pill(ui, &mut app.find, page));
+            }
             ui.add_space(14.0);
             let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
             let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
@@ -2442,7 +2483,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 /// themes, downloads, the integrations): not listed on a phone.
 fn hidden_tab(tab: SettingsTab) -> bool {
     use SettingsTab::*;
-    cfg!(target_os = "android") && matches!(tab, Videos | Themes | Mini | AppIcon | Connections | Discord | Downloads | Shortcuts)
+    cfg!(target_os = "android") && matches!(tab, Videos | Themes | Mini | AppIcon | Connections | Discord | Shortcuts)
 }
 
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
@@ -2522,11 +2563,6 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() {
-        // `/` goes to the search box, as on the web.
-        let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
-        ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
-        ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
     }
     if field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash))) {
         edit.request_focus();
@@ -2858,15 +2894,29 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Downloads.
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
-        let folder = crate::downloads::folder().display().to_string();
-        setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
-            if pill(ui, tr!("settings-change"), None, false).clicked() {
+    // A phone's songs live in the app's own storage, which no file manager shows: the folder
+    // row there takes a folder of the phone's own songs instead.
+    #[cfg(target_os = "android")]
+    let (note, title, where_it_is): (&str, &str, Option<String>) = (tr!("settings-downloads-note-phone"), tr!("settings-download-folder-phone"), None);
+    #[cfg(not(target_os = "android"))]
+    let (note, title, where_it_is) = (tr!("settings-downloads-note"), tr!("settings-download-folder"), Some(crate::downloads::folder().display().to_string()));
+    settings_section(ui, tr!("settings-downloads"), None, Some(&note), |ui| {
+        setting_row(ui, &title, where_it_is.as_deref(), |ui| {
+            #[cfg(target_os = "android")]
+            let change = tr!("nav-add-from-folder");
+            #[cfg(not(target_os = "android"))]
+            let change = tr!("settings-change");
+            if pill(ui, change, None, false).clicked() {
                 crate::downloads::pick_folder(ui.ctx());
             }
-            ui.add_space(6.0);
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
-                crate::downloads::open_folder();
+            // The app's own storage is what a phone's file manager hides, so there is
+            // nothing to open here: taking a folder's songs is the way in.
+            #[cfg(not(target_os = "android"))]
+            {
+                ui.add_space(6.0);
+                if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+                    crate::downloads::open_folder();
+                }
             }
         });
         divider(ui);

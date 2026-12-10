@@ -400,18 +400,25 @@ fn retime_settled(video_id: &str, wait: impl FnOnce()) -> bool {
 
 /// Ask for a new folder (the system picker, on its own thread).
 pub fn pick_folder(ctx: &egui::Context) {
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        // Android: no picker yet (downloads are out of the port's scope).
-        #[cfg(target_os = "android")]
-        let picked: Option<PathBuf> = None;
-        #[cfg(not(target_os = "android"))]
-        let picked = rfd::FileDialog::new().set_title(crate::tr!("settings-download-folder")).set_directory(folder()).pick_folder();
-        if let Some(dir) = picked {
-            set_folder(dir);
-            ctx.request_repaint();
-        }
-    });
+    // A phone's folders are behind its own picker, and its storage isn't something the app
+    // can point downloads at: the songs in the folder picked are copied in and saved here
+    // instead (Bridge → `onPickedUploads` → `adopt`).
+    #[cfg(target_os = "android")]
+    {
+        let _ = ctx;
+        crate::android::pick_folder();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new().set_title(crate::tr!("settings-download-folder")).set_directory(folder()).pick_folder();
+            if let Some(dir) = picked {
+                set_folder(dir);
+                ctx.request_repaint();
+            }
+        });
+    }
 }
 
 pub fn open_folder() {
@@ -753,6 +760,56 @@ pub fn all() -> Vec<Track> {
     found.into_iter().map(|(_, t)| t).collect()
 }
 
+/// Songs picked from this device's own storage: kept in place, listed with the saved songs
+/// and played from their own files, offline. Signed out, this is what adding music means —
+/// a song on this phone rather than in the account's uploads. Returns how many were added;
+/// a file already in the index is left as it is.
+pub fn adopt(paths: &[PathBuf]) -> usize {
+    let mut added = 0;
+    log::info!("adopt: {} file(s) offered", paths.len());
+    {
+        let mut st = STATE.write().unwrap();
+        for path in paths {
+            if !path.is_file() || st.index.values().any(|e| e.path == *path) {
+                continue;
+            }
+            // Its own name, made unique, is the id it's kept under: no video it belongs to.
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "song".to_owned());
+            let mut id = format!("local:{stem}");
+            let mut n = 2;
+            while st.index.contains_key(&id) {
+                id = format!("local:{stem} ({n})");
+                n += 1;
+            }
+            st.index.insert(
+                id.clone(),
+                Entry {
+                    path: path.clone(),
+                    // Its own length, as the file says: a phone shows it like any other's.
+                    duration_ms: file_duration_ms(&path),
+                    loudness_db: None,
+                    stands_for: None,
+                    videos: Vec::new(),
+                    song: None,
+                    track: None,
+                    list: None,
+                },
+            );
+            st.saved.push(id);
+            added += 1;
+        }
+        if added > 0 {
+            st.relink();
+        }
+    }
+    // Out of the lock first: `write_index` reads it, and a read under a write deadlocks.
+    if added > 0 {
+        write_index();
+    }
+    log::info!("adopt: {added} added");
+    added
+}
+
 /// How many songs have been saved this session. Read before `all`: `saved_since` from
 /// it gives the ones saved after.
 pub fn saves() -> usize {
@@ -859,6 +916,14 @@ fn read_tags(path: &Path) -> anyhow::Result<FileTags> {
         cover: tag.artwork().map(|img| img.data.to_vec()),
         lyrics: tag.lyrics().map(str::to_owned),
     })
+}
+
+/// A file's length, from its own header: the properties tag readers give with the tags.
+fn file_duration_ms(path: &Path) -> u64 {
+    use lofty::prelude::*;
+    lofty::read_from_path(path)
+        .map(|f| f.properties().duration().as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// An .opus file's Vorbis comments (with its pictures).

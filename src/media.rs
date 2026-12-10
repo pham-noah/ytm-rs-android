@@ -158,6 +158,10 @@ impl Media {
         self.show();
     }
 
+    /// The phone's browser tree has an up-next list; a desktop's media controls show one
+    /// song, so there is nothing to send.
+    pub fn set_queue(&mut self, _items: &[(usize, String, String, String)]) {}
+
     /// The song's cover as a local file, once downloaded (where the OS can't fetch it).
     pub fn set_cover(&mut self, file: &str) {
         if let Some(t) = &mut self.track {

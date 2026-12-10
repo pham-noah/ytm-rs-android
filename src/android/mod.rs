@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::unbounded;
 use winit::platform::android::activity::AndroidApp;
-use jni::objects::{GlobalRef, JClass, JObject, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
 
 mod text;
@@ -351,6 +351,88 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onInsets(_env: JNI
     for (slot, v) in INSETS.iter().zip([left, top, right, bottom]) {
         slot.store(v.max(0) as u32, Ordering::Relaxed);
     }
+    if let Some(c) = CTX.get() {
+        c.request_repaint();
+    }
+}
+
+/// The phone's own file picker, for Upload music: it hands back copied files (see
+/// `Bridge.onPickedUploads`), which the UI uploads as if they had been picked anywhere.
+pub fn pick_uploads() {
+    call("pickUploads", "()V", |_| Ok(vec![]));
+}
+
+/// `Bridge.pickFolder()`: the phone's folder picker. The songs in the folder it picks are
+/// copied into the app and come back through `take_uploads`, like picked files.
+pub fn pick_folder() {
+    call("pickFolder", "()V", |_| Ok(vec![]));
+}
+
+/// Uploaded files waiting for the UI, already copied into the app's own storage.
+static UPLOADS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+/// The picked files since the last call.
+pub fn take_uploads() -> Vec<std::path::PathBuf> {
+    std::mem::take(&mut *UPLOADS.lock().unwrap())
+}
+
+/// `Bridge.onPickedUploads(paths)`: what the picker copied, `|`-separated.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onPickedUploads(mut env: JNIEnv, _class: JClass, paths: JString) {
+    let paths = rust_string(&mut env, &paths);
+    let files: Vec<std::path::PathBuf> = paths.split('|').filter(|p| !p.is_empty()).map(Into::into).collect();
+    log::info!("uploads: picked {} file(s)", files.len());
+    if files.is_empty() {
+        return;
+    }
+    UPLOADS.lock().unwrap().extend(files);
+    if let Some(c) = CTX.get() {
+        c.request_repaint();
+    }
+}
+
+/// `Bridge.onLink(url)`: a link the app was opened with — shared into it from another app,
+/// or a `music.youtube.com` / `youtu.be` / `ytm-rs://` link clicked anywhere. Queued for
+/// the UI, which opens it as a pasted link would (the same `deeplink` path), so it works
+/// before the first frame has run: the queue is drained when the window draws.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onLink(mut env: JNIEnv, _class: JClass, url: JString) {
+    let Ok(url) = env.get_string(&url) else { return };
+    let url: String = url.into();
+    // A share carries words around the link ("Listen to this https://… now"), so the first
+    // word that parses as one of the app's links is the link.
+    let found = std::iter::once(url.as_str())
+        .chain(url.split_whitespace().filter(|w| *w != url.as_str()))
+        .map(|w| w.trim_matches(|c: char| "[(<\"'`,.]".contains(c) || ")]>\"'`,.".contains(c)))
+        .find_map(crate::link::parse);
+    match found {
+        Some(link) => {
+            log::info!("link: {url}");
+            crate::deeplink::push(link);
+        }
+        None => log::warn!("link: not one the app knows: {url}"),
+    }
+    if let Some(c) = CTX.get() {
+        c.request_repaint();
+    }
+}
+
+/// The launcher icon's shortcuts (`res/xml/shortcuts.xml`), waiting for the UI.
+static SHORTCUTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The shortcuts asked for since the last call, oldest first.
+pub fn take_shortcuts() -> Vec<String> {
+    std::mem::take(&mut *SHORTCUTS.lock().unwrap())
+}
+
+/// `Bridge.onShortcut(target)`: a launcher shortcut — `search`, `downloads`, `liked` or
+/// `resume` — queued for the UI to act on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onShortcut(mut env: JNIEnv, _class: JClass, target: JString) {
+    let Ok(target) = env.get_string(&target) else { return };
+    let target: String = target.into();
+    log::info!("shortcut: {target}");
+    SHORTCUTS.lock().unwrap().push(target);
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }

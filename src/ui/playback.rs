@@ -708,11 +708,23 @@ impl App {
     /// with the listed track's art (what the app shows too).
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
+        // The phone's browser tree (Android Auto, Wear, a car's screen) lists the queue
+        // from the playhead down, with each row's index, so a pick plays that row.
+        let up_next: Vec<(usize, String, String, String)> = self
+            .queue
+            .entries
+            .iter()
+            .enumerate()
+            .skip(self.queue.index.unwrap_or(0))
+            .take(50)
+            .map(|(i, e)| (i, e.track.id.clone(), e.track.title.clone(), e.track.artist_line()))
+            .collect();
         let Some(m) = &mut self.media else { return };
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
         let art = backend::art_url(&track);
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
+        m.set_queue(&up_next);
         if !by_url && let Some(url) = art {
             self.fetch_media_cover(track.id.clone(), url);
         }

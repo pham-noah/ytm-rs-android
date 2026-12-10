@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher icon's shortcuts, and the media browser's two nodes. English only:
+         Android reads these, not the app's Fluent locales. -->
+    <string name="shortcut_resume">Resume playback</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_liked">Liked music</string>
+    <string name="shortcut_downloads">Downloads</string>
+
+    <string name="browser_up_next">Up next</string>
+    <string name="browser_resume">Resume playback</string>
+    <plurals name="browser_up_next_count">
+        <item quantity="one">%d song</item>
+        <item quantity="other">%d songs</item>
+    </plurals>
+</resources>

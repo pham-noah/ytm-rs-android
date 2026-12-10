@@ -170,7 +170,43 @@ public final class Bridge {
         });
     }
 
+    /** The up-next list the media browser (Android Auto, Wear, a car) shows, as JSON. */
+    public static void setQueue(String json) {
+        main.post(() -> PlaybackService.setQueue(json));
+    }
+
+    /**
+     * Upload music: the phone's own file picker, with multiple choice. What is picked is
+     * copied into the app and handed back through {@link MainActivity#onActivityResult}.
+     */
+    public static void pickUploads() {
+        main.post(() -> {
+            Activity a = activity.get();
+            if (a instanceof MainActivity) ((MainActivity) a).pickUploads();
+        });
+    }
+
+    /** Take the songs already in a folder of the phone's own: the system's folder picker. */
+    public static void pickFolder() {
+        main.post(() -> {
+            Activity a = activity.get();
+            if (a instanceof MainActivity) ((MainActivity) a).pickFolder();
+        });
+    }
+
     // ------------------------------------------------------------ Java → Rust
+
+    /** Files the picker copied for upload, `|`-separated. */
+    static native void onPickedUploads(String paths);
+
+    /** A link the app was opened with: shared into it, or clicked anywhere. */
+    static native void onLink(String url);
+
+    /** A launcher shortcut: "search", "downloads", "liked" or "resume". */
+    static native void onShortcut(String target);
+
+    /** A song picked in the browser's up-next tree: its index in the queue. */
+    static native void onQueuePlay(int index);
 
     static final int LOGIN_OK = 0, LOGIN_CANCELLED = 1, LOGIN_FAILED = 2;
 

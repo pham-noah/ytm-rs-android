@@ -25,6 +25,12 @@ status-sign-in-subscribe = Sign in to subscribe
 status-sign-in-upload = Sign in to upload music
 status-upload-formats = YouTube Music only takes MP3, M4A, FLAC, OGG and WMA files
 status-uploading = Uploading tracks: { $count }…
+status-saved-local =
+    { $count ->
+        [one] Saved the song to this phone
+       *[other] Saved { $count } songs to this phone
+    }
+status-already-local = These songs are on this phone already
 status-liking = Liking tracks: { $count }…
 status-downloading = Downloading “{ $title }”
 status-downloaded = Downloaded “{ $title }”
