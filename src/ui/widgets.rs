@@ -1103,8 +1103,7 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
 }
 
 /// Frosts behind an open popup and lets it pop in, as the theme has it.
-fn popup_extras(ctx: &egui::Context, id: egui::Id) {
-    let open = egui::Popup::is_id_open(ctx, id);
+fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
     if !open {
         ctx.data_mut(|d| d.remove::<f64>(opened));
@@ -1161,7 +1160,8 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
 
 /// A button's menu, in the theme's look.
 pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
@@ -1203,7 +1203,7 @@ fn hold_ended(resp: &Response) {
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     let id = egui::Popup::default_response_id(resp);
-    popup_extras(&resp.ctx, id);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     // A finger has no right button: holding still is how a phone asks for the menu, and the
     // same frame the hold is released would read as a click and shut it again.
     let held = hold_started(resp);
@@ -1266,8 +1266,18 @@ fn long_press_held_id() -> egui::Id {
 /// Sets up a menu or dropdown: `width` wide, with a small gap between rows so two
 /// highlights (picked and hovered) never run together.
 pub fn menu_body(ui: &mut Ui, width: f32) {
-    ui.set_width(width);
+    // A menu's first frame is egui's invisible sizing pass: there the rows widen the menu
+    // themselves, so it is placed at its full width before it shows. After that, it takes
+    // the widest the rows asked for in the frame before.
+    let widest = if ui.is_sizing_pass() { 0.0 } else { ui.ctx().data(|d| d.get_temp::<(u64, f32)>(widest_id(ui))).map_or(0.0, |(_, w)| w) };
+    ui.set_width(width.max(widest));
     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+}
+
+/// Where a menu's rows keep the widest of them in a frame, and which frame: under the
+/// menu's own layer, as each popup has one.
+fn widest_id(ui: &Ui) -> egui::Id {
+    ui.layer_id().id.with("menu-widest")
 }
 
 /// A thin line between groups of menu rows.
@@ -1288,18 +1298,65 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// A menu row with only its label: no icon, and no arrow in its place.
+pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
+    menu_row(ui, None, label, false, None)
+}
+
+/// A menu row that opens `contents` beside the menu, on hover or click; an arrow at its
+/// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
+pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuConfig, SubMenu};
+    let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    let id = SubMenu::id_from_widget_id(response.id);
+    // The menu's own rows below this one keep the time it opened, so they don't slide in
+    // again with the submenu's.
+    let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
+    popup_extras(ui.ctx(), id, submenu_open(ui, id));
+    // egui frames a submenu with the window's fill; the menu's frame differs from it only there.
+    let config = MenuConfig::find(ui).style(|s: &mut egui::Style| {
+        egui::containers::menu::menu_style(s);
+        s.visuals.window_fill = theme::menu_fill();
+    });
+    SubMenu::new().config(config).show(ui, &response, contents);
+    if let Some(since) = menu_opened {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
+    }
+}
+
+/// Whether the submenu `id` is open: egui keeps that in the menu, not with its popups.
+fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
+    egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(id))
+}
+
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
+    menu_row_at(ui, glyph, label, arrow, unlike, false).1
+}
+
+/// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
+/// that's open, has a chevron at its end, and isn't picked itself.
+fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(26.0)), Sense::click());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
+    // The label after its icon (or before it, on the right), with room at the end, and as
+    // far as the slides below move it: what the menu must be wide enough for.
+    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
+    ui.ctx().data_mut(|d| {
+        let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
+        *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
+    });
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
+    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = if lit { theme::text() } else { theme::text_dim() };
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1317,13 +1374,17 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
         }
     } else if let Some(glyph) = glyph {
         icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
-    } else if arrow {
+    } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
-    ui.painter().text(pos2(text_x, rect.center().y), Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    if opens {
+        icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
+        return (response, false);
+    }
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
-    activate
+    (response, activate)
 }
 
 /// Where `Remove from playlist` in a song menu takes the song out from.

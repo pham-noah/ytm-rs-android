@@ -48,6 +48,7 @@ mod model;
 mod node;
 mod notify;
 mod opus;
+mod playlist_export;
 mod preset;
 mod recognize;
 mod remote;
