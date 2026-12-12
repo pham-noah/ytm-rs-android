@@ -2884,12 +2884,16 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
     let screen = ctx.content_rect();
+    // Over the desktop player bar (104 pt); on a phone the bar is the mini player and
+    // the tabs together, which `bar_height` already knows. Without it the toast sat on
+    // top of the mini player, crowded against its title.
+    let lift = app.bar_height().max(104.0);
     let mut clicked = false;
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_BOTTOM)
         // Above the player bar; in the mini player, over the strip's middle.
-        .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { screen.bottom() - 104.0 } + 14.0 * (1.0 - t)))
+        .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { screen.bottom() - lift } + 14.0 * (1.0 - t)))
         .show(ctx, |ui| {
             ui.set_opacity(t);
             let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
@@ -2911,10 +2915,14 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
-                    ui.set_max_width(520.0);
+                    // The bare label let a long message run off both edges of a narrow
+                    // screen (the area is centred, so the overflow took both sides).
+                    // Wrap to three rows, then give up with an ellipsis.
+                    ui.set_max_width((screen.width() - 32.0).clamp(120.0, 520.0));
                     let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
+                        let g = widgets::galley_wrapped(ui, &msg, theme::regular(14.0), color, ui.available_width(), 3);
+                        ui.label(g);
                         if undo {
                             ui.add_space(10.0);
                             let text = ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color);

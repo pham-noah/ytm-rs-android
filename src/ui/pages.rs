@@ -1259,8 +1259,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     super::mobile::row_or_column(ui, |ui| {
-        let side = super::mobile::cover_slot(ui, 232.0);
-        let (img, img_resp) = ui.allocate_exact_size(side.size(), if editable { Sense::click() } else { Sense::hover() });
+        // `cover_slot` already allocated the square; painting into it without allocating
+        // again is what keeps the phone header from leaving a cover-height of dead air
+        // above the artwork.
+        let img = super::mobile::cover_slot(ui, 232.0);
+        let img_resp = ui.interact(img, egui::Id::unique("collection-cover"), if editable { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
@@ -1278,15 +1281,24 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 acts.push(Action::EditPlaylist);
             }
         }
-        ui.add_space(26.0);
+        // The 26 beside the cover and the 24 above the text are the desktop's
+        // side-by-side tuning; stacked on a phone they were 50 pt of dead air
+        // between the cover and the title. The title takes the phone's size too.
+        let on_phone = super::mobile::phone(ui.ctx());
+        if !on_phone {
+            ui.add_space(26.0);
+        }
         ui.vertical(|ui| {
             let full = ui.available_width();
-            ui.add_space(24.0);
+            if !on_phone {
+                ui.add_space(24.0);
+            }
             ui.vertical(|ui| {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
                 ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title_px = super::mobile::title_size(ui.ctx(), look.app.header_title_px);
+                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);

@@ -530,6 +530,8 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
 struct PanelMotion {
     /// The panel showing, or the one that was while the Art tab hides it.
     tab: NpTab,
+    /// Whether a panel is wanted this frame (up, or on its way up).
+    want: bool,
     /// Linear 0..1 over the transition, 1 with the panel up; each part eases its own slice of it.
     p: f32,
     panel_vis: f32,
@@ -611,20 +613,41 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             next
         }
     };
-    let p = ctx.animate_bool_with_time(egui::Id::unique("np-panel"), state.want, 0.6 * theme::speed());
+    // On a phone the panel fills the page behind the header, so the desktop's long
+    // slide reads as the page blanking out and coming back. There it crossfades in
+    // half the time, each side overlapping the other, so the middle is never empty.
+    let on_phone = super::mobile::phone(ctx);
+    let p = ctx.animate_bool_with_time(egui::Id::unique("np-panel"), state.want, if on_phone { 0.35 } else { 0.6 } * theme::speed());
     if p > 0.0 && p < 1.0 {
         // Every frame while sliding, not the now-playing view's usual 30 fps.
         ctx.request_repaint();
     }
     // Whichever is leaving slides and fades out over the first 45%, then the other
-    // comes in over the last 70%, both easing out, in either direction.
-    let (panel_vis, art_vis) = if state.want {
+    // comes in over the last 70%, both easing out, in either direction. On a phone
+    // they overlap instead (out over the first 55%, in from 20%) with no gap between.
+    let (panel_vis, art_vis) = if on_phone {
+        if state.want {
+            (theme::ease_out((p - 0.2) / 0.8), 1.0 - theme::ease_out(p / 0.55))
+        } else {
+            let q = 1.0 - p;
+            (1.0 - theme::ease_out(q / 0.55), theme::ease_out((q - 0.2) / 0.8))
+        }
+    } else if state.want {
         (theme::ease_out((p - 0.3) / 0.7), 1.0 - theme::ease_out(p / 0.45))
     } else {
         let q = 1.0 - p;
         (1.0 - theme::ease_out(q / 0.45), theme::ease_out((q - 0.3) / 0.7))
     };
-    PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
+    PanelMotion { tab: state.last_panel, want: state.want, p, panel_vis, art_vis }
+}
+
+/// The panel motion as it stands this frame for an outside reader (the phone's pills):
+/// whether a panel is up or wanted, and which one. Reported as plain values so the
+/// struct stays the body's own. `None` when now playing has no song this frame.
+pub(super) fn panel_motion_for(app: &App, ctx: &egui::Context) -> Option<(NpTab, bool, f32)> {
+    let track = app.current().or(app.np_last.as_ref())?;
+    let m = panel_motion(app, ctx, &track.id, app.no_lyrics(), ctx.input(|i| i.time));
+    Some((m.tab, m.want, m.panel_vis))
 }
 
 /// What's under the header: the video, or the cover and the panel beside it.
@@ -655,7 +678,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         app.glow = None;
         app.restore_art();
     }
-    let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
+    let PanelMotion { tab: panel_tab, p, panel_vis, art_vis, .. } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
     let ppp = ui.ctx().pixels_per_point();
     let window_w = ui.ctx().content_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
@@ -734,8 +757,17 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         // A phone panel takes the page whole: the bar above it already carries the cover and
         // the name, and a cover column beside a queue left the rows three dots wide. The
         // artwork view is no panel, so it keeps its cover; skipping it left a blank page.
+        // While the panel is on its way in (or held back for lyrics that have not
+        // loaded), the artwork still fades out underneath it — drawing nothing here
+        // left the middle of the page as bare backdrop until the panel arrived.
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
-        widgets::preload_cover(ui.ctx(), &track.thumbs, px);
+        if art_vis > 0.001 {
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            cui.multiply_opacity(art_vis);
+            cover_column(app, &mut cui, col_alone, track, no_lyrics, now, px, None);
+        } else {
+            widgets::preload_cover(ui.ctx(), &track.thumbs, px);
+        }
         content
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);

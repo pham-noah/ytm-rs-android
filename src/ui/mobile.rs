@@ -57,11 +57,15 @@ pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
     // A phone on its side is short: the mini player gives back a quarter of itself, which is
     // the difference between a card row that ends at its artwork and one that ends at its name.
     let mini = if rail { 48.0 } else { MINI_H };
-    let h = match (rail, playing) {
+    let base_h = match (rail, playing) {
         (true, true) => mini,
         (true, false) => 0.0,
         (false, _) => TABS_H + if playing { mini } else { 0.0 },
     };
+    // A downloaded update adds a strip on top of the bar (not in landscape, no room to
+    // spare there). It also raises `bar_height`, so the toast floats above the strip too.
+    let update_h = if rail { 0.0 } else { update_pending(app).then_some(52.0).unwrap_or(0.0) };
+    let h = base_h + update_h;
     BAR_H.store(h.to_bits(), Ordering::Relaxed);
 
     let bar_alpha = app.look().app.bar_alpha.clamp(0.0, 1.0);
@@ -74,6 +78,10 @@ pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 let mut y = r.top();
+                if update_h > 0.0 {
+                    update_strip(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), update_h)));
+                    y += update_h;
+                }
                 if playing {
                     mini_player(app, ui, Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), mini)), now);
                     y += mini;
@@ -188,6 +196,67 @@ fn tab_items(app: &App) -> [(char, &'static str, Page, bool); 4] {
         (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), page && matches!(app.page, Page::Library(_))),
         (icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open),
     ]
+}
+
+/// A downloaded update or a new one that's out, not yet dismissed for this version:
+/// whether the strip above the mini player shows. Kept on `App` (`update_seen`) so
+/// dismissal is once per version, not once per launch.
+fn update_pending(app: &App) -> bool {
+    let Some(u) = app.updater.as_ref() else { return false };
+    let version = match u.state() {
+        crate::update::State::Ready { version, .. } | crate::update::State::Available { version, .. } => version,
+        _ => return false,
+    };
+    app.update_seen.as_ref() != Some(&version)
+}
+
+/// A downloaded update, said quietly instead of with the desktop's modal: a strip above
+/// the mini player — the app's instalment of "update available", one-handed and out of
+/// the way. Dismissing it is once per version (`update_seen`), so it doesn't come back
+/// every launch; tapping it opens the notes dialog, where Install lives.
+fn update_strip(app: &mut App, ui: &mut Ui, r: Rect) {
+    let Some(updater) = app.updater.clone() else { return };
+    let state = updater.state();
+    let (version, ready_to_install) = match &state {
+        crate::update::State::Ready { version, .. } => (version.clone(), true),
+        crate::update::State::Available { version, .. } => (version.clone(), false),
+        _ => return,
+    };
+    if app.update_seen.as_ref() == Some(&version) {
+        return;
+    }
+    let accent = app.accent_color();
+    let resp = named(ui.interact(r, ui.scope_id().with("update-strip"), Sense::click()), crate::tr!("window-update-ready"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    ui.painter().rect_filled(r, 0.0, theme::with_alpha(theme::lerp_color(theme::glass(0.16), accent, 0.22), 0.55 + 0.2 * h));
+    // Top hairline, so the strip reads as the bar's own row.
+    let line = Rect::from_min_size(r.min, vec2(r.width(), 1.0));
+    ui.painter().rect_filled(line, 0.0, theme::glass(0.18));
+    icon_at(ui, pos2(r.left() + 30.0, r.center().y), icon::SPARKLES, 17.0, theme::text());
+    let title = if ready_to_install { crate::tr!("window-update-ready") } else { crate::tr!("window-update-available") }.to_owned();
+    let sub = format!("ytm-rs {version}");
+    let x = r.left() + 54.0;
+    let w = (r.right() - x - 86.0).max(40.0);
+    text_at(ui, pos2(x, r.center().y - 15.0), &title, theme::semibold(14.0), theme::text(), w);
+    text_at(ui, pos2(x, r.center().y + 6.0), &sub, theme::regular(12.0), theme::text_dim(), w);
+
+    // Dismiss: once per version, so it doesn't return next launch.
+    let close = Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), Vec2::splat(40.0));
+    let close_resp = named(ui.interact(close, ui.scope_id().with("update-strip-close"), Sense::click()), crate::tr!("ui-close"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ch = theme::anim_bool(ui.ctx(), close_resp.id.with("h"), close_resp.hovered(), 0.15);
+    if ch > 0.0 {
+        ui.painter().circle_filled(close.center(), 18.0, theme::glass(0.12 * ch));
+    }
+    icon_at(ui, close.center(), icon::X, 15.0, theme::text());
+    if close_resp.clicked() {
+        app.update_seen = Some(version.clone());
+        return;
+    }
+    if resp.clicked() {
+        app.notes_dialog = Some(super::notes::NotesDialog { version, ready: true });
+    }
 }
 
 /// Home, Explore and Library, along the bottom edge.
@@ -416,8 +485,16 @@ fn controls(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
     let no_lyrics = app.no_lyrics();
     let gap = 10.0;
     let w = (r.width() - gap) / 2.0;
+    // A pill lights only for the panel actually up (or coming up) — never for the tab
+    // merely chosen while its panel is still held back (lyrics loading, no-lyrics wait)
+    // or sliding away. `panel_motion`'s own state this frame says which: `want` with the
+    // tab set, or `last_panel` while `panel_vis` is still showing. Reading it here keeps
+    // the highlight, the header song bar and the body in agreement; before, a pill could
+    // glow over the untouched artwork view.
+    let motion = super::nowplaying::panel_motion_for(app, ui.ctx());
     for (k, (tab, glyph, label)) in [(NpTab::UpNext, icon::LIST_MUSIC, "Up next"), (NpTab::Lyrics, icon::MIC_VOCAL, "Lyrics")].into_iter().enumerate() {
-        let on = app.np_tab == tab && !(tab == NpTab::Lyrics && no_lyrics);
+        let shown = motion.is_some_and(|(shown_tab, want, panel_vis)| (shown_tab == tab && panel_vis > 0.5) || (want && app.np_tab == tab));
+        let on = shown && !(tab == NpTab::Lyrics && no_lyrics);
         let chip = Rect::from_min_size(pos2(r.left() + k as f32 * (w + gap), by - 18.0), vec2(w, 36.0));
         let resp = named(ui.interact(chip, ui.scope_id().with(("np-tab", label)), Sense::click()), label);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.2);
@@ -958,13 +1035,16 @@ pub(super) fn phone_style(base: &'static crate::preset::LyricStyle) -> &'static 
 }
 
 /// Room for a page's cover (an album's, a playlist's): `side` square on a wider screen;
-/// on a phone, bigger and centred above the title.
+/// on a phone, centred above the title at a share of the width the gaps around it can
+/// afford — bigger than that and the title falls off the first screen. The square is
+/// allocated where it belongs: callers paint into the returned rect, never allocate it
+/// again, or layout reserves a second, empty slot and the cover lands a height low.
 pub(super) fn cover_slot(ui: &mut Ui, side: f32) -> Rect {
     if !phone(ui.ctx()) {
         return ui.allocate_exact_size(Vec2::splat(side), Sense::hover()).0;
     }
     let w = ui.available_width();
-    let s = (w * 0.68).clamp(side, 300.0);
+    let s = (w * 0.62).clamp(side * 0.8, 280.0);
     let (row, _) = ui.allocate_exact_size(vec2(w, s), Sense::hover());
     Rect::from_center_size(row.center(), Vec2::splat(s))
 }

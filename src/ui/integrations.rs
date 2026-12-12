@@ -382,7 +382,17 @@ impl App {
         match u.state() {
             State::Ready { version, .. } if !self.update_announced => {
                 self.update_announced = true;
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
+                // On a phone the app is used one-handed, mid-song: a modal the moment
+                // the check lands reads as a popup over everything, and it came back
+                // every launch until dismissed. Like `Available`, announce it once per
+                // version — the sidebar / player bar keeps saying so until installed.
+                // Android: don't open the dialog *and* don't mark seen yet — the strip
+                // above the mini player (`mobile::update_pending`) reads `update_seen`
+                // to decide whether to show, and marking it here would hide the strip
+                // the same frame. The strip's close button is what marks it seen.
+                if !cfg!(target_os = "android") {
+                    self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
+                }
             }
             // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
             State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
