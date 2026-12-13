@@ -774,6 +774,8 @@ pub struct App {
     smart_shuffle: bool,
     /// A shuffle starts over songs not yet played in this queue (Settings › Playback).
     unplayed_only: bool,
+    /// Share puts youtube.com links in instead of music.youtube.com's (Settings › General).
+    youtube_links: bool,
     /// Home sections hidden by their ⋮ menu, by title, in the order hidden.
     hidden_home: Vec<String>,
     smart_seed: Option<String>,
@@ -1368,6 +1370,7 @@ impl App {
             radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             unplayed_only: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
+            youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             hidden_home: get("hidden_home_sections").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             smart_seed: None,
             ended: false,
@@ -2721,6 +2724,7 @@ impl eframe::App for App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.unplayed_only));
+        storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {

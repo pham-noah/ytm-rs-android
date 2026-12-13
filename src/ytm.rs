@@ -45,6 +45,33 @@ pub fn list_id(id: &str) -> &str {
     id.strip_prefix(SHOW_PREFIX).unwrap_or(id)
 }
 
+/// An album's own playlist (`OLAK…`), by the album's browse id, as the cards and pages that
+/// showed it carried it. It's the album's same playlist on youtube.com, which Copy link
+/// turns into a plain link.
+static ALBUM_PLAYLISTS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// The album's playlist on youtube.com, as the last card or page that showed it said.
+pub fn album_playlist_id(album_id: &str) -> Option<String> {
+    ALBUM_PLAYLISTS.read().unwrap_or_else(|e| e.into_inner()).get(album_id).cloned()
+}
+
+/// Keep an album's playlist, which Copy link uses for its plain link.
+pub(crate) fn remember_album_playlist(album_id: &str, playlist_id: &str) {
+    ALBUM_PLAYLISTS.write().unwrap_or_else(|e| e.into_inner()).insert(album_id.to_owned(), playlist_id.to_owned());
+}
+
+/// Read an album card's playlist from its menu. The Shuffle row carries it; the mix row
+/// after it carries `RDAMPL` and the album's own id, which isn't it.
+fn note_album_playlist(album_id: &str, menu: &Value) {
+    let list = arr(&menu["menuRenderer"]["items"])
+        .iter()
+        .filter_map(|i| i["menuNavigationItemRenderer"]["navigationEndpoint"]["watchPlaylistEndpoint"]["playlistId"].as_str())
+        .find(|id| id.starts_with("OLAK"));
+    if let Some(list) = list {
+        remember_album_playlist(album_id, list);
+    }
+}
+
 const SHOW_PREFIX: &str = "MPSP";
 
 fn parse_home(v: &Value) -> HomePage {
@@ -820,6 +847,9 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
             .find_map(|e| e["playlistId"].as_str())
             .map(str::to_owned)
     });
+    if let Some(list) = &save_id {
+        remember_album_playlist(id, list);
+    }
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
@@ -2490,6 +2520,9 @@ fn two_row(r: &Value) -> Option<Card> {
     } else {
         target(nav)?
     };
+    if let Target::Album(id) = &target {
+        note_album_playlist(id, &r["menu"]);
+    }
     let round = matches!(target, Target::Artist(_));
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
     Some(Card { title, subtitle, thumbs, target, round, links: artist_links(&r["subtitle"]), album })
