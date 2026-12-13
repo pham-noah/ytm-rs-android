@@ -1803,6 +1803,7 @@ impl Backend {
                     }
                 }
                 Req::UnlikeBoth { song, video } => {
+                    let epoch = api.epoch();
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
@@ -1856,7 +1857,10 @@ impl Backend {
                         Resp::LikedMany { video_ids, failed, like: false, others: Vec::new() }
                     }
                 }
-                Req::LikeMany { video_ids, like, versions } => self.like_many(video_ids, like, versions, epoch).await?,
+                Req::LikeMany { video_ids, like, versions } => {
+                    let epoch = api.epoch();
+                    self.like_many(video_ids, like, versions, epoch).await?
+                }
                 Req::Dislike { video_id, skip_generation } => {
                     let result = ytm::dislike(api, &video_id).await;
                     if let Err(e) = &result {
