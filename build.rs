@@ -13,7 +13,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             // Export `RTSSHooksCompatibility` from the executable so RTSS can read it.
-            println!("cargo:rustc-link-arg=/EXPORT:RTSSHooksCompatibility,DATA");
+            // Bin-only: the fork's `[lib] crate-type = ["cdylib"]` would otherwise make
+            // the library link want the symbol too, and it lives in the binary.
+            println!("cargo:rustc-link-arg-bin=ytm-rs=/EXPORT:RTSSHooksCompatibility,DATA");
         }
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")
