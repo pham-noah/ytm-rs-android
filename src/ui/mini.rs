@@ -24,6 +24,8 @@ use super::widgets::{self, icon_at, named, paint_cover, text_at};
 use super::{Action, App, fmt_time, titlebar};
 use crate::theme::{self, icon};
 
+mod swipe;
+
 // Decisions that are easy to change.
 
 /// The strip when first opened. It's as tall as its contents; the width goes from
@@ -486,6 +488,10 @@ pub struct Mini {
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
+    /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
+    pub swipe_to_corner: bool,
+    /// The in-progress swipe and its slide to a corner.
+    swipe: swipe::Swipe,
     /// The card shows the song's cover art, dimmed, as its background.
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
@@ -585,6 +591,8 @@ impl Mini {
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
+            swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
+            swipe: Default::default(),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
@@ -767,6 +775,7 @@ impl Mini {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
+        storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());

@@ -2441,6 +2441,7 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         let now = ctx.input(|i| i.time);
         self.tick(ctx, now, Some(frame));
+        self.mini.snap_after_swipe(ctx, frame, now);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -2815,6 +2816,8 @@ impl eframe::App for App {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
+        // A two-finger swipe over the mini player owns the gesture before the playback controls.
+        self.mini.swipe_input(ctx, raw);
         // Ahead of smooth scrolling: the wheel over a cover sets the volume, and over a seek
         // bar seeks, rather than scrolls. Not while autoscroll is on, which drops the wheel.
         let bars = std::mem::take(&mut self.seek_wheel.drawn);
