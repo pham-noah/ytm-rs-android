@@ -13,3 +13,6 @@ target-bisect/
 result
 /.wrangler/
 dist/
+
+# release approval gate (local only, written per release)
+ship.md
