@@ -988,7 +988,7 @@ pub(super) enum Membership {
 }
 
 /// A playlist row's box.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tick {
     Off,
     On,
@@ -1315,7 +1315,7 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, forget_account, lyrics_search_stays, read_import_file};
+    use super::{DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, lyrics_search_stays, read_import_file};
 
     /// Another song playing closes the lyrics search, even when its body (drawn or not)
     /// has nothing to say.
@@ -1331,108 +1331,58 @@ mod tests {
         ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
     }
 
-    fn question(playlist: &str) -> Dialog {
-        Dialog::ConfirmAddDuplicates { playlist_id: playlist.into(), playlist_title: playlist.into(), tracks: songs(&["a", "b"]), duplicates: Vec::new() }
-    }
 
-    fn asked_about(dialog: Option<Dialog>) -> Option<String> {
-        match dialog {
-            Some(Dialog::ConfirmAddDuplicates { playlist_id, .. }) => Some(playlist_id),
-            _ => None,
-        }
-    }
-
+    /// Ticks apply the moment they're clicked now: a click on a row adds/removes
+    /// immediately, so `tick` is the only state the dialog keeps (`on` + `known`).
     #[test]
-    fn only_dones_own_adds_go_without_their_toast() {
-        let mut adds = DoneAdds::default();
-        let picked = songs(&["a", "b"]);
-        let ids: Vec<String> = picked.iter().map(|t| t.id.clone()).collect();
-        adds.sent("PL1", &picked);
-        adds.sent("PL2", &picked);
-        // Another add to the same playlist, answered first, isn't Done's.
-        assert!(!adds.answered("PL1", &["c".to_owned()]));
-        assert!(adds.answered("PL1", &ids));
-        assert!(!adds.answered("PL1", &ids));
-        assert!(adds.answered("PL2", &ids));
-    }
-
-    #[test]
-    fn done_asks_about_duplicates_in_every_playlist_in_turn() {
-        // Done added the same songs to three playlists; each already had some of them. The
-        // first question shows, and the others wait for it.
-        let mut adds = DoneAdds::default();
-        adds.ask_later(question("PL2"));
-        adds.ask_later(question("PL3"));
-        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL2"));
-        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL3"));
-        assert!(adds.next_question().is_none());
-    }
-
-    #[test]
-    fn switching_accounts_forgets_picks_and_questions() {
-        for open in [
-            Dialog::PickPlaylist { tracks: songs(&["a"]), query: String::new(), ticks: Ticks::new(Membership::AddOnly) },
-            question("PL1"),
-        ] {
-            let mut dialog = Some(open);
-            let mut adds = DoneAdds::default();
-            adds.sent("PL1", &songs(&["a"]));
-            adds.ask_later(question("PL2"));
-            forget_account(&mut dialog, &mut adds);
-            assert!(dialog.is_none());
-            assert!(!adds.answered("PL1", &["a".to_owned()]));
-            assert!(adds.next_question().is_none());
-        }
-        // A dialog not about its playlists stays.
-        let mut dialog = Some(Dialog::Description { title: "t".into(), text: "x".into() });
-        forget_account(&mut dialog, &mut DoneAdds::default());
-        assert!(dialog.is_some());
-    }
-
-    #[test]
-    fn ticks_diff_tracks_added_and_removed_when_known() {
+    fn ticks_reflect_known_membership() {
         let mut ticks = Ticks::new(Membership::Asking);
+        assert_eq!(ticks.tick("PL1"), Tick::Unknown);
+
         ticks.answered(Some(HashSet::from(["PL1".into(), "PL2".into()])));
-        assert_eq!(ticks.diff(), (vec![], vec![]));
+        assert_eq!(ticks.tick("PL1"), Tick::On);
+        assert_eq!(ticks.tick("PL2"), Tick::On);
+        assert_eq!(ticks.tick("PL3"), Tick::Off);
 
-        // Untick PL1, tick PL3, and toggle PL4 on then back off.
-        ticks.toggle("PL1");
-        ticks.toggle("PL3");
-        ticks.toggle("PL4");
-        ticks.toggle("PL4");
-        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec!["PL1".to_owned()]));
-
-        // Re-ticking PL1 cancels its removal.
-        ticks.toggle("PL1");
-        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec![]));
+        // Untick/retick is just removing/inserting into `on`.
+        ticks.on.remove("PL1");
+        assert_eq!(ticks.tick("PL1"), Tick::Off);
+        ticks.on.insert("PL1".into());
+        assert_eq!(ticks.tick("PL1"), Tick::On);
     }
 
     #[test]
-    fn ticks_add_only_allows_unticking_before_done() {
+    fn ticks_add_only_stays_ticked() {
         let mut ticks = Ticks::new(Membership::AddOnly);
         assert_eq!(ticks.tick("PL1"), Tick::Off);
-        ticks.toggle("PL1");
-        ticks.toggle("PL2");
-        assert_eq!(ticks.tick("PL1"), Tick::On);
-        ticks.toggle("PL1");
+        ticks.on.insert("PL1".into());
+        assert_eq!(ticks.tick("PL1"), Tick::Stays);
+        ticks.on.remove("PL1");
         assert_eq!(ticks.tick("PL1"), Tick::Off);
-        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
     }
 
     #[test]
     fn ticks_asking_preserves_early_clicks_after_answer() {
         let mut ticks = Ticks::new(Membership::Asking);
         assert_eq!(ticks.tick("PL1"), Tick::Unknown);
-        // Click PL1 (already on YouTube) and PL2 (new) before the answer arrives.
-        ticks.toggle("PL1");
-        ticks.toggle("PL2");
+        // Click PL1 (already on YouTube) and PL2 (new) before the answer arrives:
+        // both go straight into `on`, the same as the dialog does on a click.
+        ticks.on.insert("PL1".into());
+        ticks.on.insert("PL2".into());
         ticks.held = true;
         ticks.answered(Some(HashSet::from(["PL1".into(), "PL3".into()])));
-        // A press held across the answer doesn't untick PL3.
-        ticks.toggle("PL3");
+        // A press held across the answer doesn't untick PL3 (the dialog skips it
+        // while `held`; here we only check the answer kept it ticked).
         assert_eq!(ticks.tick("PL3"), Tick::On);
+        assert_eq!(ticks.tick("PL2"), Tick::Stays);
         ticks.held = false;
-        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+        // put_back re-ticks after a refused untick, only where unticks remove.
+        ticks.on.remove("PL2");
+        ticks.put_back("PL2");
+        assert_eq!(ticks.tick("PL2"), Tick::Off);
+        ticks.on.remove("PL1");
+        ticks.put_back("PL1");
+        assert_eq!(ticks.tick("PL1"), Tick::On);
     }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {

@@ -1365,7 +1365,7 @@ name=io.github.grapedjuice.ytm-rs
     /// The updater as copies up to now have it (the order before nightlies were named
     /// after the next version): what they install from the feed now.
     mod before {
-        use super::super::{NIGHTLY, is_nightly};
+        use super::super::{NIGHTLY, is_nightly, tag_version};
         use super::{feed, release};
         use std::cmp::Ordering;
 

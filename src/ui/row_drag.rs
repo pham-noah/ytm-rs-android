@@ -306,7 +306,7 @@ mod tests {
     use super::{SCROLL_EDGE, SCROLL_SPEED, edge_speed, gap_at};
     use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip, note_pointer, receive, target};
     use crate::model::Track;
-    use crate::ui::widgets::{RowOpts, row_height, track_row, visible_rows};
+    use crate::ui::widgets::{self, RowOpts, row_height, track_row, visible_rows};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, RawInput, pos2, vec2};
 
     const WIDTH: f32 = 800.0;
