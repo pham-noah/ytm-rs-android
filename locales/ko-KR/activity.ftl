@@ -19,7 +19,6 @@ status-sign-in-edit = 재생 목록을 편집하려면 로그인하세요
 status-sign-in-create = 재생 목록을 만들려면 로그인하세요
 status-sign-in-save = 라이브러리에 저장하려면 로그인하세요.
 status-sign-in-subscribe = 구독하려면 로그인하세요.
-status-sign-in-upload = 음악을 업로드하려면 로그인하세요.
 status-upload-formats = YouTube Music는 MP3, M4A, FLAC, OGG 및 WMA 파일만 사용합니다.
 status-uploading = 트랙 업로드 중: { $count }…
 status-liking = 좋아하는 트랙: { $count }...

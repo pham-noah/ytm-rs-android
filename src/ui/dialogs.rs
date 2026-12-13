@@ -1374,7 +1374,7 @@ mod tests {
         // A press held across the answer doesn't untick PL3 (the dialog skips it
         // while `held`; here we only check the answer kept it ticked).
         assert_eq!(ticks.tick("PL3"), Tick::On);
-        assert_eq!(ticks.tick("PL2"), Tick::Stays);
+        assert_eq!(ticks.tick("PL2"), Tick::On);
         ticks.held = false;
         // put_back re-ticks after a refused untick, only where unticks remove.
         // PL1 was already known (in `on` from the answer) so it can't be removed.

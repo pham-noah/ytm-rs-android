@@ -19,7 +19,6 @@ status-sign-in-edit = プレイリストを編集するにはログインして�
 status-sign-in-create = プレイリストを作成するにはログインしてください
 status-sign-in-save = ライブラリに保存するにはログインしてください
 status-sign-in-subscribe = チャンネル登録するにはログインしてください
-status-sign-in-upload = 音楽をアップロードするにはログインしてください
 status-upload-formats = YouTube Music は MP3、M4A、FLAC、OGG、WMA ファイルに対応しています
 status-uploading = { $count } 曲をアップロード中…
 status-liking = { $count } 曲に高評価を付けています…

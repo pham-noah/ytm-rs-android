@@ -19,7 +19,6 @@ status-sign-in-edit = Đăng nhập để chỉnh sửa danh sách phát
 status-sign-in-create = Đăng nhập để tạo danh sách phát
 status-sign-in-save = Đăng nhập để lưu vào thư viện
 status-sign-in-subscribe = Đăng nhập để đăng ký
-status-sign-in-upload = Đăng nhập để tải nhạc lên
 status-upload-formats = YouTube Music chỉ nhận các tệp MP3, M4A, FLAC, OGG và WMA
 status-uploading = Đang tải lên bản nhạc: { $count }…
 status-liking = Bài hát yêu thích: { $count }…

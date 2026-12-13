@@ -22,7 +22,6 @@ status-sign-in-edit = Войдите, чтобы редактировать пл
 status-sign-in-create = Войдите, чтобы создавать плейлисты
 status-sign-in-save = Войдите, чтобы сохранять в медиатеку
 status-sign-in-subscribe = Войдите, чтобы подписаться
-status-sign-in-upload = Войдите, чтобы загрузить музыку
 status-upload-formats = YouTube Music принимает только MP3, M4A, FLAC, OGG и WMA
 status-uploading = Загрузка треков: { $count }…
 status-liking = Добавление лайков: { $count }…

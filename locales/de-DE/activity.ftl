@@ -21,7 +21,6 @@ status-sign-in-edit = Melde dich an, um Playlists zu bearbeiten
 status-sign-in-create = Melde dich an, um Playlists zu erstellen
 status-sign-in-save = Melde dich an, um in der Mediathek zu speichern
 status-sign-in-subscribe = Melde dich an, um zu abonnieren
-status-sign-in-upload = Melde dich an, um Musik hochzuladen
 status-upload-formats = YouTube Music akzeptiert nur MP3, M4A, FLAC, OGG und WMA
 status-uploading = Lade Titel hoch: { $count }…
 status-liking = Likes werden gesetzt: { $count }…

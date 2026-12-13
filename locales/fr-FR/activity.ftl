@@ -20,7 +20,6 @@ status-sign-in-edit = Connectez-vous pour modifier vos playlists
 status-sign-in-create = Connectez-vous pour créer des playlists
 status-sign-in-save = Connectez-vous pour enregistrer dans la bibliothèque
 status-sign-in-subscribe = Connectez-vous pour vous abonner
-status-sign-in-upload = Connectez-vous pour importer de la musique
 status-upload-formats = YouTube Music accepte uniquement les fichiers MP3, M4A, FLAC, OGG et WMA
 status-uploading = Importation en cours : { $count }
 status-liking = Ajout de « J’aime » : { $count }…
