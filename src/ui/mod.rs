@@ -1525,6 +1525,9 @@ impl App {
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
         app.load_kept_downloaded();
+        // Home's local shelf (and signed-out Library's) reads the downloads list, so it is
+        // read once at startup: a visit then only takes on what's saved since.
+        app.read_downloads();
         // Settings › Open on: in place, not a visit (nothing to go back to), and without
         // the page transition.
         if start != Page::Home {
@@ -1762,6 +1765,13 @@ impl App {
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
                 self.home_mood = false;
+                // Home's local shelf reads the downloads list, so it is kept fresh here:
+                // a full read on a first visit (the startup read covers later launches
+                // where Home is the start page), then only what's saved since.
+                match &self.downloads {
+                    Some(_) => self.reload_downloads(),
+                    None => self.read_downloads(),
+                }
                 Some(Req::Home(None))
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),

@@ -60,6 +60,7 @@ nav-from-library = From your library
 nav-featured-on = Featured on
 nav-similar-artists = Fans might also like
 nav-library-sign-in = Sign in to see your playlists, liked songs and history.
+nav-on-this-phone = On this phone
 nav-upload-music = Upload music
 nav-upload-drop = Or drop audio files anywhere on the window. MP3, M4A, FLAC, OGG and WMA.
 nav-upload-pick = Pick audio files from this phone. MP3, M4A, FLAC, OGG and WMA.

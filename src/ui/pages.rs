@@ -615,6 +615,13 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         return;
     }
     let rows = Rows::new(app, now);
+    // What's on this phone comes first: it plays offline, signed in or out, so Home says
+    // something about this device even before the server feed (or without it) arrives.
+    // The list is the one Library › Downloads reads; a save elsewhere refreshes it.
+    let local: Vec<Track> = app.downloads.as_ref().map(|d| d.iter().filter(|t| rows.shows(t)).take(8).cloned().collect()).unwrap_or_default();
+    if !local.is_empty() {
+        song_grid(ui, &rows, &app.liked, &mut app.actions, "home-local", crate::tr!("nav-on-this-phone"), None, &local, 4, false, None);
+    }
     let Some(h) = &app.home else { return };
     if h.shelves.is_empty() {
         ui.add_space(40.0);
@@ -1789,6 +1796,17 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         ui.add_space(12.0);
         if pill(ui, crate::tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked() {
             app.start_sign_in(ui.ctx());
+        }
+        // The page below the sign-in ask is not dead: what's on this phone is local, and
+        // its tab far along the row is easy to miss, so it gets a shelf of its own here.
+        let rows = Rows::new(app, now);
+        let local: Vec<Track> = app.downloads.as_ref().map(|d| d.iter().filter(|t| rows.shows(t)).take(8).cloned().collect()).unwrap_or_default();
+        if !local.is_empty() {
+            song_grid(ui, &rows, &app.liked, &mut app.actions, "library-local", crate::tr!("nav-on-this-phone"), None, &local, 4, false, None);
+            ui.add_space(12.0);
+            if pill(ui, LibTab::Downloads.label(), Some(icon::DOWNLOAD), false).clicked() {
+                app.go(Page::Library(LibTab::Downloads));
+            }
         }
         return;
     }

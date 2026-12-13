@@ -399,9 +399,9 @@ impl App {
                 log::info!("downloaded to {}", path.display());
                 self.toast(crate::tr!("status-downloaded", title = title.as_str()));
                 self.all_downloaded.clear();
-                if self.page == Page::Library(LibTab::Downloads) {
-                    self.reload_downloads();
-                }
+                // Home's and signed-out Library's local shelves read this list too, so a
+                // save takes on there as well as in Library › Downloads.
+                self.reload_downloads();
             }
             Resp::Deleted { id, title, path } => {
                 if let Some(path) = &path {
@@ -1054,7 +1054,7 @@ impl App {
         if !notes.is_empty() {
             self.toast(notes.join(" \u{b7} "));
         }
-        if more && self.page == Page::Library(LibTab::Downloads) {
+        if more {
             self.reload_downloads();
         }
     }
