@@ -59,7 +59,7 @@ mod widgets;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
@@ -1011,6 +1011,16 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
+    /// Switch to the mini player when the window loses focus (Settings › Mini).
+    auto_mini_on_focus_loss: bool,
+    /// Whether the window currently sits in the mini player ring because focus was lost.
+    focus_mini_active: bool,
+    /// Whether the mini player was used while this switch came from it.
+    focus_mini_interacted: bool,
+    /// When to restore the window after focus returns, if the pointer isn't over it.
+    focus_mini_restore_at: Option<f64>,
+    /// When to switch once the window has just lost focus.
+    focus_mini_switch_at: Option<f64>,
     /// Settings › General › Open when you sign in.
     autostart: crate::autostart::Start,
     /// Why the system's list of apps to start couldn't be changed, shown under the setting.
@@ -1181,6 +1191,11 @@ impl App {
             resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
             resume_on_open_pending: false,
             was_focused: false,
+            auto_mini_on_focus_loss: get("auto_mini_on_focus_loss").is_none_or(|v| v == "1"),
+            focus_mini_active: false,
+            focus_mini_interacted: false,
+            focus_mini_restore_at: None,
+            focus_mini_switch_at: None,
             queue_source: None,
             queue_list: None,
             played_title: None,
@@ -2062,6 +2077,92 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
+#[derive(Clone, Copy)]
+struct FocusChange {
+    lost: bool,
+    regained: bool,
+    pointer_over: bool,
+    now: f64,
+}
+
+#[derive(Clone, Copy)]
+struct WindowAvailability {
+    busy: bool,
+    hidden: bool,
+    fullscreen: bool,
+}
+
+const FOCUS_MINI_RESTORE_DELAY: f64 = 0.05;
+/// How long focus stays away before the window turns into the mini player. A window
+/// restored from minimized still reports the focus it lost then, for a frame or two.
+const FOCUS_MINI_SWITCH_DELAY: f64 = 0.1;
+/// A switch whose frame comes this much later waited behind a minimized window, where no
+/// frames run, so the focus it saw is out of date: wait again.
+const FOCUS_MINI_STALE: f64 = 0.5;
+
+/// System file pickers open: they take focus from the window like another app would,
+/// but the window should stay as it is behind them. Counted by [`picking`].
+static PICKERS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn auto_mini_allowed(
+    enabled: bool,
+    google_sign_in: bool,
+    spotify_sign_in: bool,
+    tray_interacting: bool,
+    picker_open: bool,
+) -> bool {
+    enabled && !google_sign_in && !spotify_sign_in && !tray_interacting && !picker_open
+}
+
+fn focus_mini_request(
+    enabled: bool,
+    active: &mut bool,
+    interacted: &mut bool,
+    restore_at: &mut Option<f64>,
+    switch_at: &mut Option<f64>,
+    window: WindowAvailability,
+    change: FocusChange,
+) -> Option<bool> {
+    if change.lost {
+        *restore_at = None;
+        *interacted = false;
+        *switch_at = Some(change.now + FOCUS_MINI_SWITCH_DELAY);
+    }
+    if change.regained {
+        *switch_at = None;
+    }
+    if let Some(at) = *switch_at {
+        if !enabled || *active || window.busy || window.hidden || window.fullscreen {
+            *switch_at = None;
+        } else if change.now >= at + FOCUS_MINI_STALE {
+            *switch_at = Some(change.now + FOCUS_MINI_SWITCH_DELAY);
+        } else if change.now >= at {
+            *switch_at = None;
+            *active = true;
+            return Some(true);
+        }
+    }
+    if !*active {
+        *restore_at = None;
+        return None;
+    }
+    if change.regained {
+        *restore_at = (!change.pointer_over).then_some(change.now + FOCUS_MINI_RESTORE_DELAY);
+    }
+    if restore_at.is_some_and(|at| change.now >= at) {
+        *restore_at = None;
+        if change.pointer_over {
+            return None;
+        }
+        let keep_mini = std::mem::take(interacted);
+        if !keep_mini {
+            *active = false;
+            return Some(false);
+        }
+    }
+    None
+}
+
 impl App {
     /// The player's bookkeeping for a frame, and the pacing of the next: replies, media
     /// controls, integrations, toasts. `now` is egui's clock. `logic` runs it every frame;
@@ -2069,7 +2170,40 @@ impl App {
     /// eframe runs no frames at all.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, mut frame: Option<&mut eframe::Frame>) {
         let focused = ctx.input(|i| i.focused);
+        let pointer_over = ctx.input(|i| i.pointer.hover_pos()).is_some();
+        let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
+        let hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
+        let tray_interacting = crate::tray::interacting()
+            || (self.tray.is_some() && ctx.input(|i| i.viewport().close_requested()));
+        let auto_mini = auto_mini_allowed(
+            self.auto_mini_on_focus_loss,
+            self.signing_in.load(Ordering::Relaxed),
+            self.transfer.signing_in.load(Ordering::Relaxed),
+            tray_interacting,
+            PICKERS_OPEN.load(Ordering::Relaxed) > 0,
+        );
+        if let Some(on) = focus_mini_request(
+            auto_mini,
+            &mut self.focus_mini_active,
+            &mut self.focus_mini_interacted,
+            &mut self.focus_mini_restore_at,
+            &mut self.focus_mini_switch_at,
+            WindowAvailability {
+                busy: self.mini.busy(),
+                hidden,
+                fullscreen: self.fullscreen,
+            },
+            FocusChange { lost: lost_focus, regained: refocused, pointer_over, now },
+        ) {
+            self.mini.request(on);
+        }
+        for at in [self.focus_mini_restore_at, self.focus_mini_switch_at].into_iter().flatten() {
+            ctx.request_repaint_after(Duration::from_secs_f64((at - now).max(0.0)));
+        }
+        if tray_interacting && self.focus_mini_active {
+            self.focus_mini_interacted = true;
+        }
         if refocused && self.ratings.refresh_if_stale(now) {
             // Refresh Liked Music too. Its entries stand in for individual rating reads.
             self.request_liked(false);
@@ -2205,6 +2339,7 @@ impl App {
         if let Some(f) = frame.as_deref() {
             self.tray_window(ctx, f);
         }
+        crate::tray::finish_interaction();
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         self.ask_lyrics(ctx);
@@ -2794,6 +2929,7 @@ impl eframe::App for App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
@@ -2961,10 +3097,13 @@ fn english() -> String {
 }
 
 /// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
-/// Upstream counts open pickers to hold the window still behind them; this port has no
-/// such state, so the counter is the only part dropped.
+/// Upstream counts open pickers to hold the window still behind them; this counter does
+/// that too, and `auto_mini_allowed` reads it.
 pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
-    pick()
+    PICKERS_OPEN.fetch_add(1, Ordering::Relaxed);
+    let picked = pick();
+    PICKERS_OPEN.fetch_sub(1, Ordering::Relaxed);
+    picked
 }
 
 fn us() -> String {
@@ -3449,4 +3588,171 @@ mod start_page_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[cfg(test)]
+mod focus_mini_tests {
+    use super::{FocusChange, WindowAvailability, auto_mini_allowed, focus_mini_request};
+
+    const SHOWN: WindowAvailability = WindowAvailability { busy: false, hidden: false, fullscreen: false };
+    const MINI: WindowAvailability = WindowAvailability { busy: true, hidden: false, fullscreen: false };
+
+    /// The focus state, a frame at a time.
+    #[derive(Default)]
+    struct Focus {
+        active: bool,
+        interacted: bool,
+        restore_at: Option<f64>,
+        switch_at: Option<f64>,
+    }
+
+    impl Focus {
+        fn frame(&mut self, enabled: bool, window: WindowAvailability, lost: bool, regained: bool, now: f64) -> Option<bool> {
+            self.frame_over(enabled, window, lost, regained, false, now)
+        }
+
+        fn frame_over(
+            &mut self,
+            enabled: bool,
+            window: WindowAvailability,
+            lost: bool,
+            regained: bool,
+            pointer_over: bool,
+            now: f64,
+        ) -> Option<bool> {
+            focus_mini_request(
+                enabled,
+                &mut self.active,
+                &mut self.interacted,
+                &mut self.restore_at,
+                &mut self.switch_at,
+                window,
+                FocusChange { lost, regained, pointer_over, now },
+            )
+        }
+    }
+
+    #[test]
+    fn sign_in_windows_suppress_auto_mini_until_all_are_closed() {
+        for (enabled, google, spotify, allowed) in [
+            (true, false, false, true),
+            (true, true, false, false),
+            (true, false, true, false),
+            (true, true, true, false),
+            (false, false, false, false),
+        ] {
+            let enabled = auto_mini_allowed(enabled, google, spotify, false, false);
+            let mut f = Focus::default();
+            assert_eq!(f.frame(enabled, SHOWN, true, false, 0.0), None);
+            assert_eq!(f.frame(enabled, SHOWN, false, false, 0.1), allowed.then_some(true));
+            assert_eq!(f.active, allowed);
+        }
+    }
+
+    #[test]
+    fn switches_only_when_enabled_and_restores_on_activation() {
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.05), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.1), Some(true));
+        assert!(f.active);
+        assert_eq!(f.frame(true, MINI, false, true, 1.0), None);
+        assert_eq!(f.frame(true, MINI, false, false, 1.05), Some(false));
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn restoring_a_minimized_window_does_not_flash_the_mini_player() {
+        // No frames run while minimized: the first one after restoring still sees the focus
+        // lost back then, and the next one sees it come back.
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 10.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, true, 10.02), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 10.5), None);
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn a_switch_that_waited_behind_a_minimized_window_waits_again() {
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        // Minimized right after; the next frame comes on restoring, with focus coming back.
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, true, 5.02), None);
+        assert!(!f.active);
+        // Restored without focus: it still switches, a moment later.
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.1), Some(true));
+    }
+
+    #[test]
+    fn minimizing_cancels_a_pending_switch() {
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        let hidden = WindowAvailability { busy: false, hidden: true, fullscreen: false };
+        assert_eq!(f.frame(true, hidden, false, false, 0.05), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.2), None);
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn clicking_the_mini_player_keeps_it_open() {
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame(true, MINI, false, true, 1.0), None);
+        f.interacted = true;
+        assert_eq!(f.frame(true, MINI, false, false, 1.05), None);
+        assert!(f.active);
+        assert!(!f.interacted);
+    }
+
+    #[test]
+    fn a_focus_that_follows_the_pointer_keeps_it_mini() {
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, true, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.05), None);
+        assert!(f.active);
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, false, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, false, 1.05), Some(false));
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn a_pointer_that_arrives_after_the_focus_still_keeps_it_mini() {
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, false, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.05), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.1), None);
+        assert!(f.active);
+    }
+
+    #[test]
+    fn tray_interaction_suppresses_auto_mini() {
+        assert!(!auto_mini_allowed(true, false, false, true, false));
+        assert!(auto_mini_allowed(true, false, false, false, false));
+    }
+
+    #[test]
+    fn an_open_file_picker_suppresses_auto_mini() {
+        assert!(!auto_mini_allowed(true, false, false, false, true));
+        let open = || super::PICKERS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        assert!(super::picking(open));
+        assert!(!open());
+    }
+
+    #[test]
+    fn unavailable_full_windows_do_not_switch() {
+        for (busy, hidden, fullscreen) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let window = WindowAvailability { busy, hidden, fullscreen };
+            let mut f = Focus::default();
+            assert_eq!(f.frame(true, window, true, false, 0.0), None);
+            assert_eq!(f.frame(true, window, false, false, 0.1), None);
+            assert!(!f.active);
+        }
+        let mut f = Focus::default();
+        assert_eq!(f.frame(false, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(false, SHOWN, false, false, 0.1), None);
+    }
 }

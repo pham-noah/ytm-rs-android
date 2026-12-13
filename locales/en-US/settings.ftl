@@ -321,6 +321,8 @@ settings-looking-for-fonts = Looking for fonts…
 ## Mini player
 
 settings-pill-mini-player-desc = Experimental. A small pill that shows its controls when you point at it. Double-click it for the full window.
+settings-auto-mini-on-focus-loss = Switch to mini player when the window loses focus
+settings-auto-mini-on-focus-loss-desc = The window becomes the mini player while it isn't focused, and restores when you return to it. It stays in a mini player you used while you were away.
 settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
 settings-mini-player = Mini player
 settings-pill-mini-player = Pill mini player

@@ -3886,6 +3886,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
+        setting_row(ui, tr!("settings-auto-mini-on-focus-loss"), Some(tr!("settings-auto-mini-on-focus-loss-desc")), |ui| {
+            toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-on-focus-loss"));
+        });
+        divider(ui);
         ui.add_enabled_ui(opengl, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
                 let mut on = opengl && mini::pill_saved(&dir);
