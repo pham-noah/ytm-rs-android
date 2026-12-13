@@ -46,3 +46,11 @@ impl Tray {
 pub fn take() -> Vec<Cmd> {
     Vec::new()
 }
+
+/// The UI may be losing focus because a tray icon or menu is being used. Never, here.
+pub fn interacting() -> bool {
+    false
+}
+
+/// The frame that saw the tray interaction has now handled focus and tray commands.
+pub fn finish_interaction() {}
