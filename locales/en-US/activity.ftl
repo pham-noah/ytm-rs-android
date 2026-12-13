@@ -22,7 +22,6 @@ status-sign-in-edit = Sign in to edit playlists
 status-sign-in-create = Sign in to create playlists
 status-sign-in-save = Sign in to save to library
 status-sign-in-subscribe = Sign in to subscribe
-status-sign-in-upload = Sign in to upload music
 status-upload-formats = YouTube Music only takes MP3, M4A, FLAC, OGG and WMA files
 status-uploading = Uploading tracks: { $count }…
 status-saved-local =

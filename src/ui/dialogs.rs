@@ -1377,12 +1377,14 @@ mod tests {
         assert_eq!(ticks.tick("PL2"), Tick::Stays);
         ticks.held = false;
         // put_back re-ticks after a refused untick, only where unticks remove.
-        ticks.on.remove("PL2");
-        ticks.put_back("PL2");
-        assert_eq!(ticks.tick("PL2"), Tick::Off);
+        // PL1 was already known (in `on` from the answer) so it can't be removed.
         ticks.on.remove("PL1");
         ticks.put_back("PL1");
         assert_eq!(ticks.tick("PL1"), Tick::On);
+        // PL2 wasn't known, so removing it stands.
+        ticks.on.remove("PL2");
+        ticks.put_back("PL2");
+        assert_eq!(ticks.tick("PL2"), Tick::Off);
     }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {

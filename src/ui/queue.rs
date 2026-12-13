@@ -134,6 +134,11 @@ pub struct Queue {
     pub hide_explicit: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
+    /// Songs a play was requested for (by generation) that hasn't been confirmed yet:
+    /// only confirmed plays count as played (see `expect_playback`/`confirm_playback`).
+    pending_plays: std::collections::BTreeMap<u64, String>,
+    /// Songs that actually started playing in this queue, by id.
+    played: std::collections::HashSet<String>,
 }
 
 /// Smart shuffle mixes one song in after every this many.
@@ -164,7 +169,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     pub fn shuffled(&self) -> bool {
@@ -220,6 +225,7 @@ impl Queue {
         self.elsewhere.clear();
         self.unshuffled = None;
         self.mixed.clear();
+        self.reset_play_history();
         true
     }
 
@@ -245,6 +251,7 @@ impl Queue {
         self.unshuffled = None;
         self.mixed.clear();
         self.fill = None;
+        self.reset_play_history();
         Some(track)
     }
 
@@ -271,6 +278,7 @@ impl Queue {
         self.fill = None;
         self.unshuffled = unshuffled;
         self.mixed.clear();
+        self.reset_play_history();
         self.drop_explicit();
     }
 
@@ -342,15 +350,40 @@ impl Queue {
         }
     }
 
-    /// Shuffle on: the song playing first, then all the others shuffled, those already
-    /// played too (and what of a playlist is still coming in, as it comes). Off: the songs
-    /// back in the order they had, going on from the song playing (see `unshuffle`).
+    /// A play of the current song was requested for `generation`. The queue remembers
+    /// it until that playback is confirmed; a skipped or superseded request is not
+    /// counted as played.
+    pub fn expect_playback(&mut self, generation: u64) {
+        if let Some(track) = self.current() {
+            self.pending_plays.insert(generation, track.id.clone());
+        }
+    }
+
+    /// The requested playback for `generation` actually started.
+    pub fn confirm_playback(&mut self, generation: u64) {
+        if let Some(id) = self.pending_plays.remove(&generation) {
+            self.played.insert(id);
+        }
+    }
+
+    fn reset_play_history(&mut self) {
+        self.pending_plays.clear();
+        self.played.clear();
+    }
+
+    /// The original mode starts a new shuffled run with the current song.
     pub fn toggle_shuffle(&mut self) {
+        self.toggle_shuffle_with_history(false);
+    }
+
+    /// On, optionally keep previously started songs behind the playback cursor.
+    /// Off, go on from the current song in the original order (see `unshuffle`).
+    pub fn toggle_shuffle_with_history(&mut self, unplayed_only: bool) {
+        // Nothing to shuffle: the next queue would turn it off anyway.
         if let Some(order) = self.unshuffled.take() {
             self.drop_mixed();
             return self.unshuffle(&order);
         }
-        // Nothing to shuffle: the next queue would turn it off anyway.
         if self.entries.is_empty() {
             return;
         }
@@ -361,7 +394,17 @@ impl Queue {
             self.entries[..=c].rotate_right(1);
             self.index = Some(0);
         }
-        let (done, rest) = self.entries.split_at_mut(usize::from(cur.is_some()));
+        let mut next = usize::from(cur.is_some());
+        if unplayed_only && cur.is_some() {
+            let (mut history, mut upcoming): (Vec<_>, Vec<_>) = self.entries.drain(1..)
+                .partition(|entry| self.played.contains(&entry.track.id));
+            self.index = Some(history.len());
+            next += history.len();
+            history.append(&mut self.entries);
+            history.append(&mut upcoming);
+            self.entries = history;
+        }
+        let (done, rest) = self.entries.split_at_mut(next);
         super::shuffle(rest, done, |e| &e.track);
     }
 
