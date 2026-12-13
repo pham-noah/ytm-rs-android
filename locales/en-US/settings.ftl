@@ -623,5 +623,8 @@ settings-about-themes-credit = Adapted from the Better Lyrics theme store; each 
 settings-background = Background
 settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons
+settings-hidden-home = Hidden on Home
+settings-hidden-home-none = Nothing is hidden. To hide a section on Home, use the ⋮ next to its title.
+settings-hidden-home-show = Show
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.

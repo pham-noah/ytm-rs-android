@@ -1376,15 +1376,15 @@ mod tests {
         assert_eq!(ticks.tick("PL3"), Tick::On);
         assert_eq!(ticks.tick("PL2"), Tick::On);
         ticks.held = false;
-        // put_back re-ticks after a refused untick, only where unticks remove.
-        // PL1 was already known (in `on` from the answer) so it can't be removed.
+        // put_back re-ticks after a refused untick once membership is Known
+        // (Asking/AddOnly wouldn't put it back). Both were answered: PL1 from the
+        // answer itself, PL2 as an early click while asking.
         ticks.on.remove("PL1");
         ticks.put_back("PL1");
         assert_eq!(ticks.tick("PL1"), Tick::On);
-        // PL2 wasn't known, so removing it stands.
         ticks.on.remove("PL2");
         ticks.put_back("PL2");
-        assert_eq!(ticks.tick("PL2"), Tick::Off);
+        assert_eq!(ticks.tick("PL2"), Tick::On);
     }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {

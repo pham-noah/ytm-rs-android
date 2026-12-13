@@ -2300,7 +2300,14 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 /// place under the pointer; with neither, both are hidden.
 /// Returns (scroll left, scroll right) clicks.
 pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>) -> (bool, bool) {
+    shelf_header_hide(ui, title, strap, strap_thumb, arrows, None).0
+}
+
+/// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section
+/// (sets `hide`). Home passes one for each of its shelves.
+pub fn shelf_header_hide(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
     let mut res = (false, false);
+    let mut clicked = false;
     let look = &crate::preset::active().app;
     // A phone on its side: the heading and its strapline are the only thing between the top
     // bar and the first card, so they give up most of what they take upright.
@@ -2316,27 +2323,50 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(4.0);
         }
+        // The buttons' room is kept free, so a long title wraps before it: 34 per icon
+        // button, plus the hide menu's where there is one.
+        let buttons = 2 * usize::from(arrows.is_some() && !super::mobile::phone(ui.ctx())) + usize::from(hide.is_some());
+        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap.filter(|_| !tight) {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
             ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, heading_px)).extra_letter_spacing(look.heading_tracking_em * heading_px).color(theme::text()));
         });
-        if let Some((left, right)) = arrows.filter(|_| !super::mobile::phone(ui.ctx())) {
+        if arrows.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !left && !right {
-                    // They keep their room, or the page would shift as they come and go.
-                    ui.set_invisible();
+                if let Some(hide) = hide {
+                    // Keyed by the title, so a menu left open closes when a refreshed Home puts
+                    // another section here, rather than hiding that one.
+                    ui.push_id(("shelf-menu", title), |ui| {
+                        let more = icon_button(ui, icon::ELLIPSIS_VERTICAL, 18.0, &crate::tr!("home-section-options", title = title), false);
+                        menu_popup(&more).show(|ui| {
+                            menu_body(ui, 200.0);
+                            if menu_action(ui, Some(icon::X), crate::tr!("home-hide-section")) {
+                                *hide = true;
+                                ui.close();
+                            }
+                        });
+                    });
                 }
-                let turn = crate::preset::active().app.controls.arrow_hover;
-                let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
-                res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
-                res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                if let Some((left, right)) = arrows.filter(|_| !super::mobile::phone(ui.ctx())) {
+                    ui.scope(|ui| {
+                        if !left && !right {
+                            // They keep their room, or the page would shift as they come and go.
+                            ui.set_invisible();
+                        }
+                        let turn = crate::preset::active().app.controls.arrow_hover;
+                        let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
+                        res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
+                        res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                    });
+                }
             });
         }
     });
     ui.add_space(if tight { 4.0 } else { 12.0 });
-    res
+    (res, clicked)
 }
 
 /// Aligned starts for complete viewport pages, with a full final page.
