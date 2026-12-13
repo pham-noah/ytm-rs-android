@@ -21,8 +21,18 @@ impl Format {
             Self::Csv => ("CSV", "csv"),
             Self::Json => ("JSON", "json"),
         };
+        #[cfg(target_os = "android")]
+        let _ = label;
         let name = crate::downloads::safe_name(title, 100);
+        #[cfg(target_os = "android")]
+        let _ = &name;
+        #[cfg(not(target_os = "android"))]
         let name = if name.is_empty() { crate::tr!("transfer-playlist") } else { &name };
+        // Android: no system picker in this port yet, so an export has nowhere to go.
+        // The request simply ends, as it does when a picker is cancelled.
+        #[cfg(target_os = "android")]
+        let path: Option<PathBuf> = None;
+        #[cfg(not(target_os = "android"))]
         let path = crate::ui::picking(|| rfd::FileDialog::new()
             .set_title(crate::tr!("dialog-export-playlist"))
             .add_filter(label, &[extension])

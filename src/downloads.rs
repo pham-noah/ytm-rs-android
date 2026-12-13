@@ -818,6 +818,7 @@ pub fn adopt(paths: &[PathBuf]) -> usize {
                     song: None,
                     track: None,
                     list: None,
+                    kept_for: Vec::new(),
                 },
             );
             st.saved.push(id);

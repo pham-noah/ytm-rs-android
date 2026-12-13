@@ -2052,7 +2052,7 @@ impl App {
     /// controls, integrations, toasts. `now` is egui's clock. `logic` runs it every frame;
     /// the Android build also runs it while the app has no window (screen off), when
     /// eframe runs no frames at all.
-    pub fn tick(&mut self, ctx: &egui::Context, now: f64, frame: Option<&mut eframe::Frame>) {
+    pub fn tick(&mut self, ctx: &egui::Context, now: f64, mut frame: Option<&mut eframe::Frame>) {
         let focused = ctx.input(|i| i.focused);
         let refocused = window_refocused(&mut self.was_focused, focused);
         if refocused && self.ratings.refresh_if_stale(now) {
@@ -2104,7 +2104,11 @@ impl App {
         if !files.is_empty() {
             self.upload_files(files);
         }
-        self.settings_file_picked(ctx, frame);
+        // The frame is `None` on Android (no eframe storage there), and a settings
+        // file can only be picked in the first place where a picker exists.
+        if let Some(ref mut frame) = frame {
+            self.settings_file_picked(ctx, frame);
+        }
         transfer::poll(self, ctx, now);
         let wayland = frame.as_deref().is_some_and(integrations::is_wayland);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
@@ -2933,6 +2937,13 @@ pub(super) struct HomeCache {
 
 fn english() -> String {
     crate::locale::ENGLISH.hl.to_owned()
+}
+
+/// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
+/// Upstream counts open pickers to hold the window still behind them; this port has no
+/// such state, so the counter is the only part dropped.
+pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
+    pick()
 }
 
 fn us() -> String {

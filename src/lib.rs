@@ -60,6 +60,7 @@ mod lyrics_cache;
 mod m4a;
 mod node;
 mod notify;
+mod playlist_export;
 mod proxy;
 mod recognize;
 mod remote;
