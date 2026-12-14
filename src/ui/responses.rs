@@ -1157,13 +1157,23 @@ impl App {
             }
             let offline = is_offline(&msg);
             let reason = if age_restricted { crate::tr!("status-age-restricted") } else { msg.as_str() };
-            if offline && has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+            if offline {
                 // No network: every next song will fail the same way, so stopping on this
                 // one with the offline message is more useful than skipping through the
-                // queue burning a stream attempt each.
-                self.skip_streak = 0;
-                self.buffering = false;
-                self.toast(crate::tr!("status-track-offline", title = title.as_str()));
+                // queue burning a stream attempt each. Only when a queue exists above this
+                // song is there anything to skip; the last song already stops below.
+                if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+                    self.skip_streak = 0;
+                    self.buffering = false;
+                    self.toast(crate::tr!("status-track-offline", title = title.as_str()));
+                } else {
+                    // Last in queue (radio rolls on from it): keep the offline line rather
+                    // than the raw failure text the backend sent.
+                    self.skip_streak = 0;
+                    self.buffering = false;
+                    self.ended = !has_next;
+                    self.toast(crate::tr!("status-track-offline", title = title.as_str()));
+                }
                 return;
             }
             if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {

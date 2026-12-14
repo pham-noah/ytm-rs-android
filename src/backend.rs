@@ -2708,6 +2708,12 @@ impl Backend {
                 }
                 None => {
                     let (msg, offer_backup_at) = match shared2.failure() {
+                        Some(failure) if failure.reason.contains("error sending request") => {
+                            // The connection itself is down (see `is_offline`): say so
+                            // with the offline line the pages use, not the raw reqwest
+                            // text, and don't offer a backup stream that can't load either.
+                            (crate::backend::offline_reason(), None)
+                        }
                         Some(failure) => (failure.reason, failure.offer_backup.then_some(at)),
                         None => (format!("decode: {e}"), None),
                     };
@@ -3934,6 +3940,17 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
 fn unreachable(e: &anyhow::Error) -> bool {
     let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
+/// The "backend-offline" stop reason for a play failure whose text reads as no
+/// network (see `is_offline` in the UI): same locale entry the page-level offline
+/// state shows, so a song that can't start offline reads the same everywhere.
+pub(crate) fn offline_reason() -> String {
+    if crate::proxy::in_use() {
+        crate::tr!("backend-offline-proxy").to_owned()
+    } else {
+        crate::tr!("backend-offline").to_owned()
+    }
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
