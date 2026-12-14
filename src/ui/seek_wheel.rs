@@ -28,6 +28,9 @@ const NEAR: f32 = 1.0;
 /// How far short of the end the wheel stops, seconds: a seek to the very end finishes the
 /// song, which a notch too many near the end shouldn't.
 const END: f32 = 1.0;
+/// A held target: after this long a seek that never lands is dropped back to playback's
+/// position. Covers a click/drag hold too, whose `sent` is the seek's own time.
+const HOLD_MOST: f64 = 5.0;
 
 pub(super) struct SeekWheel {
     /// The seek bar pointed at, last frame (set while drawing them).
@@ -191,9 +194,11 @@ impl SeekWheel {
     }
 
     /// Whether something else moved the position shown (`shown`: a drag, a click) or the
-    /// song changed under the target.
-    fn stale(&self, shown: Option<f32>, song: Option<&str>) -> bool {
-        self.target.is_some_and(|t| shown != Some(t) || self.song.as_deref() != song)
+    /// song changed under the target; or the target has been held too long without
+    /// playback landing there (`time`: this frame's clock), which covers a click/drag
+    /// hold whose seek never arrives.
+    fn stale(&self, shown: Option<f32>, song: Option<&str>, time: f64) -> bool {
+        self.target.is_some_and(|t| shown != Some(t) || self.song.as_deref() != song || self.sent.is_some_and(|sent| time - sent >= HOLD_MOST))
     }
 
     fn reset(&mut self) {
@@ -215,10 +220,11 @@ impl App {
         self.seek_wheel.reset();
     }
 
-    /// The target, unless something else moved the position shown or the song changed.
+    /// The target, unless something else moved the position shown or the song changed,
+    /// or it has been held too long without landing.
     fn seek_wheel_keep(&mut self) {
         let song = self.current_id().map(str::to_owned);
-        if self.seek_wheel.stale(self.seek_drag, song.as_deref()) {
+        if self.seek_wheel.stale(self.seek_drag, song.as_deref(), self.seek_wheel.now) {
             self.seek_wheel_drop();
         }
         self.seek_wheel.song = song;
@@ -466,13 +472,28 @@ mod tests {
     #[test]
     fn something_else_moving_the_bar_or_a_new_song_makes_it_stale() {
         let mut w = SeekWheel { song: Some("a".into()), ..SeekWheel::default() };
-        assert!(!w.stale(None, Some("b")));
+        assert!(!w.stale(None, Some("b"), 1.0));
         turn(&mut w, vec![notch(1.0)], 1.0, 60.0);
-        assert!(!w.stale(Some(65.0), Some("a")));
+        assert!(!w.stale(Some(65.0), Some("a"), 1.0));
         // A drag, a click clearing it, another song.
-        assert!(w.stale(Some(30.0), Some("a")));
-        assert!(w.stale(None, Some("a")));
-        assert!(w.stale(Some(65.0), Some("b")));
+        assert!(w.stale(Some(30.0), Some("a"), 1.0));
+        assert!(w.stale(None, Some("a"), 1.0));
+        assert!(w.stale(Some(65.0), Some("b"), 1.0));
+    }
+
+    #[test]
+    fn a_target_held_too_long_without_landing_goes_stale() {
+        // A click/drag hold: `sent` is the seek's own time, same as the wheel's.
+        let mut w = SeekWheel::default();
+        assert!(w.hold(65.0, Some("a".into())));
+        // Recent: still held, playback may yet land there.
+        assert!(!w.stale(Some(65.0), Some("a"), 1.0));
+        assert!(!w.stale(Some(65.0), Some("a"), 4.0));
+        // Past HOLD_MOST without landing: dropped, so the bar goes back to playback.
+        assert!(w.stale(Some(65.0), Some("a"), 6.0));
+        // No target at all is never stale, however old the clock.
+        let empty = SeekWheel::default();
+        assert!(!empty.stale(None, None, 100.0));
     }
 
     #[test]

@@ -1205,6 +1205,13 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        // Nothing to seek in: with no queue song (a jam guest before the host's first
+        // song, a queue cleared under a still-playing stream) the audio thread has no
+        // song of ours to move, and a seek there lands on whatever follows. Refuse it
+        // the way `toggle` refuses with no queue index.
+        if self.queue.index.is_none() {
+            return;
+        }
         self.seek_wheel_seeked(at.as_secs_f32());
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
