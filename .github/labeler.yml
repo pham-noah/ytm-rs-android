@@ -18,6 +18,24 @@
 # hub: src/ytmapi.rs
 # hub: locales/en-US/**
 
+# Android-only modules: no PR touches them via upstream, so no area glob matches.
+# Covered here so the coverage check passes on the android branch.
+# hub: src/android/chromecast.rs
+# hub: src/android/discord.rs
+# hub: src/android/hotkeys.rs
+# hub: src/android/login.rs
+# hub: src/android/media.rs
+# hub: src/android/mod.rs
+# hub: src/android/text.rs
+# hub: src/android/tray.rs
+# hub: src/android/turnstile.rs
+# hub: src/android/video.rs
+# hub: src/discord_data.rs
+# hub: src/lib.rs
+# hub: src/sync.rs
+# hub: src/ui/mini/swipe.rs
+# hub: src/ui/mobile.rs
+
 # A single glob lets a PR change both the guide and locale files.
 "area: translations":
   - changed-files:
