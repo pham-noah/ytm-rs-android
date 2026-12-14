@@ -1836,6 +1836,9 @@ pub struct RowOpts {
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,
+    /// A bare row (the phone's Up next): no save icon and no duration at the trailing
+    /// edge, so the title gets the room. Swiping the row stands in for both.
+    pub bare: bool,
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
 }
@@ -1876,6 +1879,156 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
     ui.add_space((n - last) as f32 * h + if last <= after { gap } else { 0.0 });
 }
 
+/// How far a horizontal swipe on a row goes before letting go fires its action, points.
+pub(super) const ROW_SWIPE_FIRE: f32 = 72.0;
+/// How far a row can be pulled sideways, points: past this the row stops following.
+pub(super) const ROW_SWIPE_MAX: f32 = 128.0;
+/// How far sideways, past the scroll lock, before a swipe counts as the row's: the
+/// rest scrolls the list.
+pub(super) const ROW_SWIPE_LOCK: f32 = 10.0;
+
+/// Which way a row swipe went, once it locks sideways: right asks to remove, left to
+/// download. `None` until the finger has gone far enough that way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowSwipe {
+    /// Swipe right: remove from the queue.
+    Remove,
+    /// Swipe left: download the song.
+    Download,
+}
+
+impl RowSwipe {
+    /// The side of `dx` and whether it has locked: right is remove, left is download.
+    fn from_dx(dx: f32) -> Option<Self> {
+        if dx > ROW_SWIPE_LOCK {
+            Some(Self::Remove)
+        } else if dx < -ROW_SWIPE_LOCK {
+            Some(Self::Download)
+        } else {
+            None
+        }
+    }
+
+    /// Letting go at `dx` fires when it went this far this way.
+    fn fired(self, dx: f32) -> bool {
+        match self {
+            Self::Remove => dx >= ROW_SWIPE_FIRE,
+            Self::Download => dx <= -ROW_SWIPE_FIRE,
+        }
+    }
+}
+
+/// A row being swiped sideways, kept between frames: where it started, how far it has
+/// gone, and which way it locked. The row offset (`dx`) is what the row follows.
+#[derive(Clone, Copy, Default)]
+pub struct RowSwipeState {
+    from: Option<Pos2>,
+    dx: f32,
+    side: Option<RowSwipe>,
+}
+
+/// Feed one frame of a row swipe: `events` this frame's, `row` the row's rect, `now`
+/// the input time. Returns the side once locked sideways, and whether letting go
+/// fired. A swipe that goes up or down (there to scroll the list) never counts.
+fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, _now: f64) -> (Option<RowSwipe>, bool) {
+    let mut fired = false;
+    let mut locked: Option<RowSwipe> = None;
+    for e in events {
+        match e {
+            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, .. } => {
+                *state = RowSwipeState::default();
+                locked = None;
+                if row.contains(*pos) {
+                    state.from = Some(*pos);
+                }
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::Move, pos, .. } => {
+                if let Some(from) = state.from {
+                    let d = *pos - from;
+                    // The row follows only a sideways swipe; up and down scrolls.
+                    if d.x.abs() > d.y.abs() && d.x.abs() > ROW_SWIPE_LOCK {
+                        state.side = RowSwipe::from_dx(d.x);
+                        locked = state.side;
+                        state.dx = d.x.clamp(-ROW_SWIPE_MAX, ROW_SWIPE_MAX);
+                    } else if state.side.is_none() {
+                        state.dx = 0.0;
+                    }
+                }
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::End, pos, .. } => {
+                if let Some(from) = state.from.take()
+                    && let Some(side) = state.side
+                {
+                    locked = Some(side);
+                    let d = *pos - from;
+                    fired = side.fired(d.x);
+                }
+                *state = RowSwipeState::default();
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. } => {
+                *state = RowSwipeState::default();
+                locked = None;
+            }
+            _ => {}
+        }
+    }
+    (locked.or(state.side), fired)
+}
+
+/// The swipe state for `id`, this frame, and the side locked (for the reveal under
+/// the row) with whether letting go fired: the caller acts, then clears every row's
+/// state. `None` side: nothing to show.
+pub fn row_swipe(ui: &Ui, id: egui::Id, row: Rect) -> (Option<RowSwipe>, bool) {
+    let (events, now) = ui.input(|i| (i.events.clone(), i.time));
+    let mut state: RowSwipeState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let out = feed_row_swipe(&mut state, &events, row, now);
+    ui.data_mut(|d| d.insert_temp(id, state));
+    out
+}
+
+/// The offset a row at `i` is pulled by this frame, and its locked side: reads the
+/// state [`row_swipe`] kept from the frame before, so the row can follow the finger
+/// while the swipe is read. `(0, None)` when this row isn't the one being swiped.
+pub fn row_swipe_offset(ui: &Ui, id: egui::Id) -> (f32, Option<RowSwipe>) {
+    let state: RowSwipeState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    (state.dx, state.side)
+}
+
+/// The action a locked row swipe reveals behind the row, painted into `rect` (the
+/// row's own rect, before it follows the finger): the colour of the action, its icon
+/// and label, fading in with `pull` (0..=1 of the way to firing). The row covers it
+/// and slides off it as the finger goes, so what shows is what letting go does.
+pub fn row_swipe_reveal(ui: &Ui, rect: Rect, side: RowSwipe, pull: f32, downloaded: bool) {
+    let pull = pull.clamp(0.0, 1.0);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let (fill, glyph, label) = match side {
+        RowSwipe::Remove => (theme::RED, icon::X, crate::tr!("ui-remove-queue")),
+        RowSwipe::Download => {
+            if downloaded {
+                (theme::glass(0.5), icon::CHECK, crate::tr!("ui-downloaded"))
+            } else {
+                (accent, icon::DOWNLOAD, crate::tr!("settings-download"))
+            }
+        }
+    };
+    let radius = crate::preset::active().app.row_look.radius;
+    ui.painter().rect_filled(rect, radius, theme::with_alpha(fill, 0.15 + 0.75 * pull));
+    let ink = theme::on_fill(fill);
+    let dim_alpha = 0.35 + 0.65 * pull;
+    let cy = rect.center().y;
+    let (x, _label) = match side {
+        RowSwipe::Remove => (rect.left() + 28.0, label),
+        RowSwipe::Download => (rect.right() - 28.0, label),
+    };
+    icon_at(ui, pos2(x, cy), glyph, 16.0, theme::with_alpha(ink, dim_alpha));
+    let g = galley(ui, label, theme::semibold(13.0), theme::with_alpha(ink, dim_alpha), 200.0);
+    let at = match side {
+        RowSwipe::Remove => pos2(x + 18.0, cy - g.size().y / 2.0),
+        RowSwipe::Download => pos2(x - 18.0 - g.size().x, cy - g.size().y / 2.0),
+    };
+    ui.painter().galley(at, g, theme::with_alpha(ink, dim_alpha));
+}
+
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     let in_queue;
@@ -1901,8 +2054,10 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     // A phone puts the save on the row itself: the song is one tap away, as it is in the app
     // this one learned its shape from, not two taps into the menu.
     let save = crate::downloads::path(&t.id).is_some();
-    let save_w = if super::mobile::phone(ui.ctx()) { 30.0 } else { 0.0 };
-    let dur_w = 52.0 + save_w;
+    // A bare row (the phone's Up next) leaves the save and the time off, so the title
+    // gets the room; swiping the row stands in for both.
+    let save_w = if super::mobile::phone(ui.ctx()) && !o.bare { 30.0 } else { 0.0 };
+    let dur_w = if o.bare { 0.0 } else { 52.0 + save_w };
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -2113,7 +2268,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             }
         }
         None => {
-            if let Some(d) = t.duration {
+            if !o.bare
+                && let Some(d) = t.duration
+            {
                 // The save icon took the space the time used to have; the time moves in, not out.
                 let x = right - if save_w > 0.0 { save_w + 6.0 } else { 0.0 };
                 digits_at(ui, pos2(x, cy), &super::fmt_time(d), theme::regular(13.0), dim);
@@ -3233,5 +3390,85 @@ mod go_to_album_tests {
     fn without_an_album_there_is_no_go_to_album() {
         let t = Track { id: "F9apex1lPEw".into(), video: true, ..Default::default() };
         assert_eq!(go_to_album(&t, None), None);
+    }
+}
+
+#[cfg(test)]
+mod row_swipe_tests {
+    use super::{ROW_SWIPE_FIRE, ROW_SWIPE_LOCK, RowSwipe, RowSwipeState, feed_row_swipe};
+    use egui::{Event, Pos2, Rect, TouchDeviceId, TouchId, TouchPhase, pos2};
+
+    const ROW: Rect = Rect { min: pos2(0.0, 100.0), max: pos2(360.0, 156.0) };
+
+    fn touch(phase: TouchPhase, x: f32, y: f32) -> Event {
+        Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: pos2(x, y), force: None }
+    }
+
+    /// A sideways swipe from (x, y) by dx, letting go at the end.
+    fn swipe_x(state: &mut RowSwipeState, from: Pos2, dx: f32) -> (Option<RowSwipe>, bool) {
+        feed_row_swipe(state, &[touch(TouchPhase::Start, from.x, from.y)], ROW, 0.0);
+        let mid = feed_row_swipe(state, &[touch(TouchPhase::Move, from.x + dx / 2.0, from.y)], ROW, 0.1);
+        let end = feed_row_swipe(state, &[touch(TouchPhase::End, from.x + dx, from.y)], ROW, 0.2);
+        (mid.0.or(end.0), end.1)
+    }
+
+    #[test]
+    fn a_right_swipe_locks_remove_and_fires_past_the_threshold() {
+        let mut s = RowSwipeState::default();
+        let (side, fired) = swipe_x(&mut s, pos2(100.0, 128.0), 120.0);
+        assert_eq!(side, Some(RowSwipe::Remove));
+        assert!(fired, "120 right fires");
+        let (_, fired) = swipe_x(&mut s, pos2(100.0, 128.0), ROW_SWIPE_FIRE - 1.0);
+        assert!(!fired, "short of the threshold does not fire");
+    }
+
+    #[test]
+    fn a_left_swipe_locks_download_and_fires_past_the_threshold() {
+        let mut s = RowSwipeState::default();
+        let (side, fired) = swipe_x(&mut s, pos2(200.0, 128.0), -120.0);
+        assert_eq!(side, Some(RowSwipe::Download));
+        assert!(fired, "120 left fires");
+        let (_, fired) = swipe_x(&mut s, pos2(200.0, 128.0), -(ROW_SWIPE_FIRE - 1.0));
+        assert!(!fired);
+    }
+
+    #[test]
+    fn a_vertical_swipe_never_locks_sideways() {
+        let mut s = RowSwipeState::default();
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 100.0, 60.0)], ROW, 0.1);
+        assert_eq!(out, (None, false));
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 100.0, 40.0)], ROW, 0.2);
+        assert_eq!(out, (None, false));
+    }
+
+    #[test]
+    fn a_tap_is_not_a_swipe() {
+        let mut s = RowSwipeState::default();
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 102.0, 129.0)], ROW, 0.1);
+        assert_eq!(out, (None, false));
+        assert_eq!(RowSwipe::from_dx(ROW_SWIPE_LOCK + 1.0), Some(RowSwipe::Remove));
+        assert_eq!(RowSwipe::from_dx(-(ROW_SWIPE_LOCK + 1.0)), Some(RowSwipe::Download));
+        assert_eq!(RowSwipe::from_dx(0.0), None);
+    }
+
+    #[test]
+    fn a_swipe_off_the_row_does_not_start() {
+        let mut s = RowSwipeState::default();
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 300.0)], ROW, 0.0);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 220.0, 300.0)], ROW, 0.1);
+        assert_eq!(out, (None, false));
+    }
+
+    #[test]
+    fn the_offset_clamps_and_a_cancel_clears_it() {
+        let mut s = RowSwipeState::default();
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 500.0, 128.0)], ROW, 0.1);
+        assert_eq!(s.dx, super::ROW_SWIPE_MAX);
+        assert_eq!(s.side, Some(RowSwipe::Remove));
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Cancel, 500.0, 128.0)], ROW, 0.2);
+        assert_eq!((s.dx, s.side), (0.0, None));
     }
 }

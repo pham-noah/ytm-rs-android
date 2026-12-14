@@ -142,6 +142,7 @@ impl Rows {
             selected: None,
             remove: None,
             queue_remove: None,
+            bare: false,
             replays: self.replays && self.current.is(&t.id),
         }
     }

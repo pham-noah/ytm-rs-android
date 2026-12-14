@@ -2825,8 +2825,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         widgets::note_queue_len(ui.ctx(), queue.len(), queue_state.index);
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
-        // by the host.
+        // by the host. On a phone a sideways swipe stands in for the drag: right takes the
+        // song out of the queue, left downloads it, and the row follows the finger over
+        // what letting go will do. The swipe reads the raw touches, so the list still
+        // scrolls up and down; a sideways lock is what the row follows.
         let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
+        let on_phone = super::mobile::phone(ui.ctx());
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
@@ -2844,8 +2848,55 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, t, None, false) };
-            if widgets::track_row(ui, t, &o, acts).clicked() && !widgets::menu_just_opened(ui.ctx()) {
+            // A phone's Up next rows are bare: no save icon, no duration, so the title
+            // gets the room. Swiping the row stands in for both.
+            let bare = on_phone;
+            let o = widgets::RowOpts { current, added, remove, queue_remove, bare, ..rows.opts(liked, t, None, false) };
+            let swipe_id = egui::Id::unique(("queue-swipe", salt, i));
+            let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), widgets::row_height(ui) - ui.spacing().item_spacing.y));
+            let (dx, pull_side) = if on_phone { widgets::row_swipe_offset(ui, swipe_id) } else { (0.0, None) };
+            if on_phone
+                && let Some(side) = pull_side
+            {
+                let pull = (dx.abs() / widgets::ROW_SWIPE_FIRE).clamp(0.0, 1.0);
+                widgets::row_swipe_reveal(ui, row_rect, side, pull, crate::downloads::is_listed(t) || crate::downloads::path(&t.id).is_some());
+            }
+            let resp = if on_phone && dx != 0.0 {
+                // The row follows the finger: built in a child at the pulled rect, so
+                // only the part still under the finger is drawn (and only that part is
+                // tappable, which is fine: a released swipe isn't a tap anyway).
+                let pulled = row_rect.translate(egui::vec2(dx, 0.0));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pulled).layout(egui::Layout::left_to_right(egui::Align::Min)));
+                child.set_clip_rect(ui.clip_rect());
+                let r = widgets::track_row(&mut child, t, &o, acts);
+                ui.advance_cursor_after_rect(row_rect);
+                r
+            } else {
+                widgets::track_row(ui, t, &o, acts)
+            };
+            if on_phone {
+                let (side, fired) = widgets::row_swipe(ui, swipe_id, row_rect);
+                if fired {
+                    match side {
+                        Some(widgets::RowSwipe::Remove) => {
+                            if !current {
+                                acts.push(Action::QueueRemove(i));
+                            }
+                        }
+                        Some(widgets::RowSwipe::Download) => {
+                            if !crate::downloads::is_listed(t) && crate::downloads::path(&t.id).is_none() {
+                                acts.push(Action::Download(t.clone()));
+                            }
+                        }
+                        None => {}
+                    }
+                } else if side.is_some() {
+                    // The row follows the finger: ask for another frame while it lags one behind.
+                    ui.ctx().request_repaint();
+                }
+            }
+            let resp = resp.union(ui.interact(row_rect, swipe_id.with("hit"), egui::Sense::click()));
+            if resp.clicked() && !widgets::menu_just_opened(ui.ctx()) {
                 // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
