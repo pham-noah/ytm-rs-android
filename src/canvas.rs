@@ -122,7 +122,7 @@ fn jwt_expiry(jwt: &str) -> Option<u64> {
 async fn apple_token(http: &reqwest::Client) -> Option<String> {
     let now = crate::unix_secs();
     {
-        let t = TOKEN.lock().unwrap();
+        let t =crate::sync::lock(&TOKEN);
         if let Some(j) = t.jwt.as_ref().filter(|_| now + 60 < t.expires) {
             return Some(j.clone());
         }
@@ -148,7 +148,7 @@ async fn apple_token(http: &reqwest::Client) -> Option<String> {
         None
     }
     .await;
-    let mut t = TOKEN.lock().unwrap();
+    let mut t =crate::sync::lock(&TOKEN);
     match found {
         Some((jwt, expires)) => {
             *t = Token { jwt: Some(jwt.clone()), expires, retry_after: 0 };
@@ -238,7 +238,7 @@ struct Index {
 static INDEX: Mutex<Option<Index>> = Mutex::new(None);
 
 fn with_index<R>(data_dir: &Path, f: impl FnOnce(&mut Index) -> R) -> R {
-    let mut g = INDEX.lock().unwrap();
+    let mut g =crate::sync::lock(&INDEX);
     let index = g.get_or_insert_with(|| {
         // The first index also holds clips of the song's other albums: start again.
         let _ = std::fs::remove_file(data_dir.join("animated_covers.json"));
@@ -378,7 +378,7 @@ static LAST: Mutex<Option<(String, u32, Arc<Clip>)>> = Mutex::new(None);
 
 /// Fetches the clip at `url` (an HLS playlist), in the rendition for `side` px.
 pub async fn load(http: &reqwest::Client, url: &str, side: u32) -> anyhow::Result<Arc<Clip>> {
-    if let Some((_, _, clip)) = LAST.lock().unwrap().as_ref().filter(|(u, s, _)| u == url && *s == side) {
+    if let Some((_, _, clip)) =crate::sync::lock(&LAST).as_ref().filter(|(u, s, _)| u == url && *s == side) {
         return Ok(clip.clone());
     }
     let base = url::Url::parse(url)?;
@@ -405,7 +405,7 @@ pub async fn load(http: &reqwest::Client, url: &str, side: u32) -> anyhow::Resul
     };
     log::info!("animated cover: {} file(s), {} KB", files.len(), out.iter().map(Vec::len).sum::<usize>() / 1024);
     let clip = Arc::new(Clip { init, segments: out });
-    *LAST.lock().unwrap() = Some((url.to_owned(), side, clip.clone()));
+    *crate::sync::lock(&LAST) = Some((url.to_owned(), side, clip.clone()));
     Ok(clip)
 }
 

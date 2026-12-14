@@ -625,7 +625,7 @@ impl Updater {
         if self.nightly.swap(nightly, Relaxed) == nightly {
             return;
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state =crate::sync::lock(&self.state);
         if !matches!(*state, State::Checking | State::Downloading { .. }) {
             *state = State::Idle;
         }
@@ -633,12 +633,12 @@ impl Updater {
         (self.wake)();
     }
 
-    pub fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+    pub fn state(&self) -> State {crate::sync::lock(&
+        self.state).clone()
     }
 
     fn set(&self, s: State) {
-        *self.state.lock().unwrap() = s;
+        *crate::sync::lock(&self.state) = s;
         (self.wake)();
     }
 
@@ -647,7 +647,7 @@ impl Updater {
     pub fn notes(&self, version: &str) -> Option<String> {
         let version = version.trim_start_matches('v').to_owned();
         {
-            let mut notes = self.notes.lock().unwrap();
+            let mut notes =crate::sync::lock(&self.notes);
             if let Some(n) = notes.get(&version) {
                 return n.clone();
             }
@@ -667,8 +667,8 @@ impl Updater {
                 }),
                 Err(_) => None,
             };
-            if body.is_some() {
-                this.notes.lock().unwrap().insert(version.clone(), body);
+            if body.is_some() {crate::sync::lock(&
+                this.notes).insert(version.clone(), body);
                 (this.wake)();
             }
         });
@@ -728,8 +728,8 @@ impl Updater {
             anyhow::bail!("no releases found");
         };
         let tag = release["tag_name"].as_str().unwrap_or_default();
-        if let Some(body) = release["body"].as_str() {
-            self.notes.lock().unwrap().insert(tag_version(tag).to_owned(), Some(body.to_owned()));
+        if let Some(body) = release["body"].as_str() {crate::sync::lock(&
+            self.notes).insert(tag_version(tag).to_owned(), Some(body.to_owned()));
         }
         let current = current_version();
         if !wanted(tag, &current, nightly) {

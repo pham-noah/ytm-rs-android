@@ -516,7 +516,7 @@ impl Player {
     /// The frame to show now, if a newer one than the last is due.
     pub fn take_due(&self) -> Option<Frame> {
         let now = self.status.position_smooth().as_secs_f64();
-        let mut frames = self.shared.frames.lock().unwrap();
+        let mut frames =crate::sync::lock(&self.shared.frames);
         let mut due = None;
         while frames.front().is_some_and(|f| f.pts <= now) {
             due = frames.pop_front();
@@ -601,7 +601,7 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
     // Since starting or starting over, until there's a picture: for the log.
     let mut waiting_since = Some((std::time::Instant::now(), fragments[next].start));
     // The earliest frame still to show.
-    let showing_from = |last_out: f64| shared.frames.lock().unwrap().front().map_or(last_out, |f| f.pts);
+    let showing_from = |last_out: f64| crate::sync::lock(&shared.frames).front().map_or(last_out, |f| f.pts);
     'play: while !shared.stop.load(Ordering::Relaxed) {
         let clock = status.position_smooth().as_secs_f64();
         if let Some(at) = restart.take().or_else(|| seek_target(&fragments, next, clock, showing_from(last_out))) {
@@ -609,10 +609,10 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
             last_out = fragments[at].start;
             waiting_since = Some((std::time::Instant::now(), clock));
             decoder = new_decoder(&track)?;
-            pending.clear();
-            shared.frames.lock().unwrap().clear();
+            pending.clear();crate::sync::lock(&
+            shared.frames).clear();
         }
-        if shared.frames.lock().unwrap().len() >= READY || next >= fragments.len() {
+        if crate::sync::lock(&shared.frames).len() >= READY || next >= fragments.len() {
             std::thread::sleep(Duration::from_millis(15));
             continue;
         }
@@ -656,12 +656,12 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
                         restart = Some(at);
                         continue 'play;
                     }
-                    if shared.frames.lock().unwrap().len() < READY {
+                    if crate::sync::lock(&shared.frames).len() < READY {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(10));
-                }
-                shared.frames.lock().unwrap().push_back(frame);
+                } crate::sync::lock(&
+                shared.frames).push_back(frame);
                 if let Some((since, from)) = waiting_since.take() {
                     log::info!("video: picture {:.0} ms after starting at {from:.1} s", since.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -829,7 +829,7 @@ impl Loop {
     pub fn take_due(&mut self, now: f64, playing: bool) -> Option<Frame> {
         let dt = self.last.map_or(0.0, |l| (now - l).clamp(0.0, 0.1));
         self.last = Some(now);
-        let mut frames = self.shared.frames.lock().unwrap();
+        let mut frames =crate::sync::lock(&self.shared.frames);
         // The first frame starts the clock, so a slow start doesn't skip the clip's opening.
         if playing && self.started {
             self.clock += dt;
@@ -900,7 +900,7 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
         if shared.stop.load(Ordering::Relaxed) {
             return false;
         }
-        if shared.frames.lock().unwrap().len() < LOOP_READY {
+        if crate::sync::lock(&shared.frames).len() < LOOP_READY {
             return true;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -917,8 +917,8 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
             let image = scaled_image(&yuv, (yuv.dimensions().0 / side as usize).max(1), track.colors);
             if !room() {
                 return Ok(());
-            }
-            shared.frames.lock().unwrap().push_back(Frame { pts: at(pts), image });
+            } crate::sync::lock(&
+            shared.frames).push_back(Frame { pts: at(pts), image });
         }
         // The last few, which the decoder holds back for reordering.
         let rest: Vec<egui::ColorImage> = decoder.flush_remaining().unwrap_or_default().iter().map(|yuv| scaled_image(yuv, (yuv.dimensions().0 / side as usize).max(1), track.colors)).collect();
@@ -926,8 +926,8 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
             let Some(Pts(pts)) = pending.pop() else { break };
             if !room() {
                 return Ok(());
-            }
-            shared.frames.lock().unwrap().push_back(Frame { pts: at(pts), image });
+            } crate::sync::lock(&
+            shared.frames).push_back(Frame { pts: at(pts), image });
         }
     }
     Ok(())

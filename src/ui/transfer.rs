@@ -189,7 +189,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(((avail - w) / 2.0).max(0.0));
         ui.vertical(|ui| {
             ui.set_width(w);
-            let guard = xfer.job.lock().unwrap();
+            let guard =crate::sync::lock(&xfer.job);
             let phase = guard.as_ref().map(|j| j.phase.clone());
             drop(guard);
             match phase {
@@ -235,7 +235,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
     }
 
     // An earlier transfer that stopped part way.
-    let resumable = xfer.resumable.lock().unwrap().clone();
+    let resumable =crate::sync::lock(&xfer.resumable).clone();
     if let Some(r) = resumable {
         let mut go = None;
         settings_card(ui, |ui| {
@@ -264,7 +264,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
 
     synced(app, ui);
 
-    let account = xfer.account.lock().unwrap().clone();
+    let account =crate::sync::lock(&xfer.account).clone();
     let library: &[Entry] = match &account {
         Account::SignedIn { library, .. } => library,
         _ => &[],
@@ -273,8 +273,8 @@ fn setup(app: &mut App, ui: &mut Ui) {
     let link_entry = {
         if !app.xfer.link.trim().is_empty() {
             xfer.look_up(&app.backend, &app.xfer.link);
-        }
-        xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == app.xfer.link.trim())
+        } crate::sync::lock(&
+        xfer.lookup).clone().filter(|(l, _)| *l == app.xfer.link.trim())
     };
     let pasted = link_entry.as_ref().and_then(|(_, r)| r.as_ref()?.as_ref().ok().cloned());
     let selected: Vec<&Entry> = app.xfer.picked.iter()
@@ -864,7 +864,7 @@ fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color
 fn running(app: &mut App, ui: &mut Ui, _now: f64) {
     let xfer = app.transfer.clone();
     let accent = app.accent_color();
-    let guard = xfer.job.lock().unwrap();
+    let guard =crate::sync::lock(&xfer.job);
     let Some(job) = guard.as_ref() else { return };
 
     ui.add_space(6.0);
@@ -1186,7 +1186,7 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
 fn review(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
     let accent = app.accent_color();
-    let guard = xfer.job.lock().unwrap();
+    let guard =crate::sync::lock(&xfer.job);
     let Some(job) = guard.as_ref() else { return };
     let total = job.doubts.len();
     let left = job.doubts.iter().filter(|d| d.decision.is_none()).count();
@@ -1454,7 +1454,7 @@ fn review(app: &mut App, ui: &mut Ui) {
 pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
     let Some(at) = app.xfer.picking else { return false };
     let song = {
-        let guard = app.transfer.job.lock().unwrap();
+        let guard =crate::sync::lock(&app.transfer.job);
         guard.as_ref().filter(|j| j.phase == Phase::Review).and_then(|j| j.tracks.get(j.doubts.get(at)?.index).cloned())
     };
     let Some(sp) = song else {
@@ -1500,7 +1500,7 @@ pub fn use_pick(app: &mut App, t: YtTrack) {
     let Some(at) = app.xfer.picking.take() else { return };
     app.transfer.decide_with(at, t);
     // Back on the next song still to check (after this one, then from the top).
-    app.xfer.focus = app.transfer.job.lock().unwrap().as_ref().and_then(|j| {
+    app.xfer.focus =crate::sync::lock(&app.transfer.job).as_ref().and_then(|j| {
         let n = j.doubts.len();
         (at + 1..n).chain(0..at.min(n)).find(|&k| j.doubts[k].decision.is_none())
     });
@@ -1787,8 +1787,8 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
     page_title(ui, crate::tr!("transfer-stopped"));
     ui.add_space(10.0);
     // Only this transfer's own progress (one that failed before saving any has none).
-    let source = xfer.job.lock().unwrap().as_ref().map(|j| j.source.clone());
-    let resumable = xfer.resumable.lock().unwrap().clone().filter(|r| Some(&r.source) == source.as_ref());
+    let source =crate::sync::lock(&xfer.job).as_ref().map(|j| j.source.clone());
+    let resumable =crate::sync::lock(&xfer.resumable).clone().filter(|r| Some(&r.source) == source.as_ref());
     let (mut retry, mut close) = (false, false);
     settings_card(ui, |ui| {
         setting_row(ui, crate::tr!("transfer-error"), Some(e), |ui| {
@@ -1816,7 +1816,7 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
 pub fn settings_section(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
     xfer.ensure_account(&app.backend);
-    let account = xfer.account.lock().unwrap().clone();
+    let account =crate::sync::lock(&xfer.account).clone();
     let mut open = false;
     section(ui, crate::tr!("transfer-import"), None, None, |ui| {
         if !filter_show(ui, &format!("{} {}", crate::tr!("transfer-title"), crate::tr!("transfer-intro"))) {
@@ -1861,7 +1861,7 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
 /// Whether the sidebar shows the transfer card: while it runs, waits or failed, and for
 /// a few seconds after it finishes (the summary stays on the transfer page).
 pub fn sidebar_visible(app: &App, now: f64) -> bool {
-    match app.transfer.job.lock().unwrap().as_ref().map(|j| &j.phase) {
+    match crate::sync::lock(&app.transfer.job).as_ref().map(|j| &j.phase) {
         // No transfer: a synced playlist that needs a look.
         None => app.page != Page::Transfer && app.transfer.needs_you(&app.backend.api()).is_some(),
         Some(Phase::Done) => app.xfer.done_at.is_none_or(|t| now - t < DONE_LINGER),
@@ -1876,7 +1876,7 @@ const DONE_LINGER: f64 = 6.0;
 pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon_x: f32) {
     let synced = app.transfer.needs_you(&app.backend.api());
     let (frac, status, needs_review) = {
-        let guard = app.transfer.job.lock().unwrap();
+        let guard =crate::sync::lock(&app.transfer.job);
         let Some(job) = guard.as_ref() else {
             drop(guard);
             if let Some(row) = synced {
@@ -1968,7 +1968,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         app.xfer.link = l.to_owned();
     }
     let (phase, name, doubts, completed) = {
-        let guard = app.transfer.job.lock().unwrap();
+        let guard =crate::sync::lock(&app.transfer.job);
         match guard.as_ref() {
             Some(j) => {
                 let completed = if j.phase == Phase::Done && app.xfer.seen != Some(Phase::Done) {

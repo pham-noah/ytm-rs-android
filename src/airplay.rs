@@ -71,10 +71,10 @@ static DAEMON: Mutex<Option<mdns_sd::ServiceDaemon>> = Mutex::new(None);
 pub fn set_allowed(on: bool) {
     ALLOWED.store(on, Ordering::Relaxed);
     if !on {
-        if let Some(d) = DAEMON.lock().unwrap().take() {
+        if let Some(d) =crate::sync::lock(&DAEMON).take() {
             let _ = d.shutdown();
-        }
-        SPEAKERS.lock().unwrap().clear();
+        } crate::sync::lock(&
+        SPEAKERS).clear();
         BROWSING.store(false, Ordering::Relaxed);
     }
 }
@@ -95,7 +95,7 @@ pub fn discover() {
                 return;
             }
         };
-        *DAEMON.lock().unwrap() = Some(daemon.clone());
+        *crate::sync::lock(&DAEMON) = Some(daemon.clone());
         let events = match daemon.browse(SERVICE) {
             Ok(r) => r,
             Err(e) => {
@@ -120,7 +120,7 @@ pub fn discover() {
                             buffered: features(txt("ft").or(txt("features"))) & (1 << 40) != 0,
                             auth_setup: txt("et").is_some_and(|et| et.split(',').any(|v| v.trim() == "4")),
                         });
-                    let mut all = SPEAKERS.lock().unwrap();
+                    let mut all =crate::sync::lock(&SPEAKERS);
                     // Turned off meanwhile: the speakers were just forgotten.
                     if !ALLOWED.load(Ordering::Relaxed) {
                         break;
@@ -138,8 +138,8 @@ pub fn discover() {
                         }
                     }
                 }
-                mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {
-                    SPEAKERS.lock().unwrap().remove(&fullname);
+                mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {crate::sync::lock(&
+                    SPEAKERS).remove(&fullname);
                 }
                 _ => {}
             }
@@ -155,7 +155,7 @@ pub fn discover() {
 
 /// The speakers on the network, by name.
 pub fn speakers() -> Vec<Speaker> {
-    let mut all: Vec<Speaker> = SPEAKERS.lock().unwrap().values().cloned().collect();
+    let mut all: Vec<Speaker> =crate::sync::lock(&SPEAKERS).values().cloned().collect();
     all.sort_by_key(|s| s.name.to_lowercase());
     all
 }
@@ -901,7 +901,7 @@ mod tests {
         set_allowed(false);
         discover();
         assert!(!BROWSING.load(Ordering::Relaxed));
-        assert!(DAEMON.lock().unwrap().is_none());
+        assert!(crate::sync::lock(&DAEMON).is_none());
     }
 
     #[test]

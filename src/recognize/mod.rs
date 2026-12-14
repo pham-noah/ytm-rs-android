@@ -80,13 +80,13 @@ impl Recognizer {
         Arc::default()
     }
 
-    pub fn phase(&self) -> Option<Phase> {
-        self.state.lock().unwrap().phase.clone()
+    pub fn phase(&self) -> Option<Phase> {crate::sync::lock(&
+        self.state).phase.clone()
     }
 
     /// What it hears now, 0 to 1 from low to high: flat once nothing comes.
     pub fn bars(&self) -> [f32; BARS] {
-        match self.state.lock().unwrap().bars {
+        match crate::sync::lock(&self.state).bars {
             (bars, Some(at)) if at.elapsed() < Duration::from_millis(200) => bars,
             _ => [0.0; BARS],
         }
@@ -98,7 +98,7 @@ impl Recognizer {
 
     /// Cancels a run, or puts away its answer.
     pub fn close(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s =crate::sync::lock(&self.state);
         s.stop.store(true, Ordering::Relaxed);
         s.run += 1;
         s.phase = None;
@@ -107,7 +107,7 @@ impl Recognizer {
     /// Records what plays from `skip` on (our own pause fading out before then). False when
     /// it doesn't listen: busy already, or Shazam asked to wait.
     pub fn start(self: &Arc<Self>, rt: &crate::backend::Backend, skip: Duration) -> bool {
-        let mut s = self.state.lock().unwrap();
+        let mut s =crate::sync::lock(&self.state);
         if matches!(s.phase, Some(Phase::Listening { .. } | Phase::Identifying)) {
             return false;
         }
@@ -140,8 +140,8 @@ impl Recognizer {
         true
     }
 
-    fn closed(&self, run: u64) -> bool {
-        self.state.lock().unwrap().run != run
+    fn closed(&self, run: u64) -> bool {crate::sync::lock(&
+        self.state).run != run
     }
 
     /// Done once the run is closed (it looks every 100 ms).
@@ -152,7 +152,7 @@ impl Recognizer {
     }
 
     fn finish(&self, run: u64, phase: Phase) {
-        let mut s = self.state.lock().unwrap();
+        let mut s =crate::sync::lock(&self.state);
         if s.run != run {
             return;
         }
@@ -163,14 +163,14 @@ impl Recognizer {
     }
 
     fn set_bars(&self, run: u64, bars: [f32; BARS]) {
-        let mut s = self.state.lock().unwrap();
+        let mut s =crate::sync::lock(&self.state);
         if s.run == run {
             s.bars = (bars, Some(Instant::now()));
         }
     }
 
     fn set(&self, run: u64, phase: Phase) {
-        let mut s = self.state.lock().unwrap();
+        let mut s =crate::sync::lock(&self.state);
         if s.run == run {
             s.phase = Some(phase);
         }

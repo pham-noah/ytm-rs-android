@@ -216,10 +216,10 @@ impl Shared {
         // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
         let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
         let shared = Self::new(total, duration_ms, loudness_db, opus, false);
-        let n = shared.inner.lock().unwrap().blocks.len();
+        let n =crate::sync::lock(&shared.inner).blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
         {
-            let mut inner = shared.inner.lock().unwrap();
+            let mut inner =crate::sync::lock(&shared.inner);
             inner.blocks = blocks;
             inner.windowed = false;
             inner.ever = vec![true; n];
@@ -231,7 +231,7 @@ impl Shared {
 
     /// The whole file, once every block has arrived (a download nobody's reading).
     pub fn bytes(&self) -> Option<Vec<u8>> {
-        let inner = self.inner.lock().unwrap();
+        let inner =crate::sync::lock(&self.inner);
         let mut out = Vec::with_capacity(self.total as usize);
         for b in &inner.blocks {
             out.extend_from_slice(b.as_ref()?);
@@ -240,14 +240,14 @@ impl Shared {
     }
 
     /// Every block is in memory: readers never wait and the buffer can be replayed.
-    pub fn is_complete(&self) -> bool {
-        self.inner.lock().unwrap().blocks.iter().all(Option::is_some)
+    pub fn is_complete(&self) -> bool {crate::sync::lock(&
+        self.inner).blocks.iter().all(Option::is_some)
     }
 
     /// How much of the song's start is in memory, unbroken: reading that far won't wait
     /// on the download. (Estimated from its bytes, outside HLS.)
     pub fn head_in_memory(&self) -> Duration {
-        let inner = self.inner.lock().unwrap();
+        let inner =crate::sync::lock(&self.inner);
         let n = inner.blocks.iter().take_while(|b| b.is_some()).count();
         let secs = match &self.segments {
             _ if n == inner.blocks.len() => self.duration_ms as f64 / 1000.0,
@@ -262,7 +262,7 @@ impl Shared {
     /// audio callback on the network right after handoff.
     pub fn warm_head(&self, max_wait: Duration) {
         let deadline = std::time::Instant::now() + max_wait;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.inner);
         let need = HEAD_BLOCKS.min(inner.blocks.len());
         while !inner.cancelled && inner.error.is_none() && (0..need).any(|i| inner.blocks[i].is_none()) {
             let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
@@ -282,19 +282,19 @@ impl Shared {
     }
 
     /// Why the download stopped early, if it failed.
-    pub fn error(&self) -> Option<String> {
-        self.inner.lock().unwrap().error.clone()
+    pub fn error(&self) -> Option<String> {crate::sync::lock(&
+        self.inner).error.clone()
     }
 
     /// The download failed on HTTP 403s that fresh URLs didn't get past.
-    pub fn refused(&self) -> bool {
-        self.inner.lock().unwrap().refused
+    pub fn refused(&self) -> bool {crate::sync::lock(&
+        self.inner).refused
     }
 
     /// Runs `f` when the download fails on HTTP 403s that fresh URLs didn't get past, as
     /// it fails: before a reader hears of it.
     pub fn on_refused(&self, f: impl FnOnce() + Send + 'static) {
-        *self.on_refused.lock().unwrap() = Some(Box::new(f));
+        *crate::sync::lock(&self.on_refused) = Some(Box::new(f));
     }
 
     /// `on_refused` was told: this download's refusal is on record.
@@ -302,12 +302,12 @@ impl Shared {
         self.refusal_told.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub fn mark_after_bot_check(&self) {
-        self.inner.lock().unwrap().after_bot_check = true;
+    pub fn mark_after_bot_check(&self) {crate::sync::lock(&
+        self.inner).after_bot_check = true;
     }
 
     pub fn failure(&self) -> Option<DownloadFailure> {
-        let inner = self.inner.lock().unwrap();
+        let inner =crate::sync::lock(&self.inner);
         Some(DownloadFailure {
             reason: inner.error.as_ref()?.clone(),
             offer_backup: inner.after_bot_check && inner.refused,
@@ -317,13 +317,13 @@ impl Shared {
     /// A block a reader may need now is still to come (a windowed file counts only its
     /// window): downloads in the background make way for it.
     pub fn filling(&self) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner =crate::sync::lock(&self.inner);
         !inner.cancelled && inner.error.is_none() && (0..inner.limit).any(|i| inner.blocks[i].is_none() && inner.in_window(i))
     }
 
     /// Stop downloading (e.g. a prefetch that was superseded).
-    pub fn cancel(&self) {
-        self.inner.lock().unwrap().cancelled = true;
+    pub fn cancel(&self) {crate::sync::lock(&
+        self.inner).cancelled = true;
         self.ready.notify_all();
         self.changed.notify_waiters();
     }
@@ -336,7 +336,7 @@ impl Shared {
             tokio::pin!(changed);
             changed.as_mut().enable();
             {
-                let inner = self.inner.lock().unwrap();
+                let inner =crate::sync::lock(&self.inner);
                 if inner.cancelled || inner.error.is_some() {
                     return;
                 }
@@ -346,7 +346,7 @@ impl Shared {
     }
 
     fn claim(&self) -> Claim {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.inner);
         if inner.cancelled || inner.error.is_some() {
             return Claim::Done;
         }
@@ -368,7 +368,7 @@ impl Shared {
     }
 
     fn put(&self, idx: usize, data: Bytes) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.inner);
         inner.blocks[idx] = Some(data);
         inner.in_flight[idx] = false;
         if !std::mem::replace(&mut inner.ever[idx], true) {
@@ -397,7 +397,7 @@ impl Shared {
         log::error!("download failed: {err}");
         // Told first, and any other worker's failure waits for it: the song may be reopened
         // as soon as its reader hears.
-        let mut hook = self.on_refused.lock().unwrap();
+        let mut hook =crate::sync::lock(&self.on_refused);
         if for_good && let Some(tell) = hook.take() {
             tell();
             self.refusal_told.store(true, std::sync::atomic::Ordering::Release);
@@ -405,7 +405,7 @@ impl Shared {
         drop(hook);
         FAIL_FROM.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
         self.failed.store(true, std::sync::atomic::Ordering::Release);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.inner);
         inner.error = Some(err);
         inner.refused = refused;
         drop(inner);
@@ -775,7 +775,7 @@ impl StreamReader {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
-            let mut inner = shared.inner.lock().unwrap();
+            let mut inner =crate::sync::lock(&shared.inner);
             inner.readers += 1;
             inner.limit = inner.blocks.len();
             inner.wants.push((id, 0));
@@ -787,7 +787,7 @@ impl StreamReader {
 
 impl Drop for StreamReader {
     fn drop(&mut self) {
-        let mut inner = self.shared.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.shared.inner);
         inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
         if inner.readers == 0 {
@@ -801,7 +801,7 @@ impl Drop for StreamReader {
 impl StreamReader {
     /// Block `idx`, once it's here; an error if the download failed or stopped first.
     pub fn block_at(&mut self, idx: usize) -> io::Result<Bytes> {
-        let mut inner = self.shared.inner.lock().unwrap();
+        let mut inner =crate::sync::lock(&self.shared.inner);
         inner.want = idx;
         if idx != self.block {
             self.block = idx;

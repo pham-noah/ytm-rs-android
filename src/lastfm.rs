@@ -85,7 +85,7 @@ pub fn take_revoked() -> bool {
 /// an API key leaves them alone, signed out.
 pub fn init(data_dir: &Path) {
     if available() {
-        *STATE.lock().unwrap() = load_state(data_dir, Arc::new(Vault));
+        *crate::sync::lock(&STATE) = load_state(data_dir, Arc::new(Vault));
     }
 }
 
@@ -109,12 +109,12 @@ fn load_state(data_dir: &Path, credentials: Arc<dyn Credentials>) -> State {
 }
 
 /// The signed-in Last.fm user.
-pub fn user() -> Option<String> {
-    STATE.lock().unwrap().session.as_ref().map(|s| s.name.clone())
+pub fn user() -> Option<String> {crate::sync::lock(&
+    STATE).session.as_ref().map(|s| s.name.clone())
 }
 
 pub fn sign_out() {
-    disconnect(&mut STATE.lock().unwrap());
+    disconnect(&mut crate::sync::lock(&STATE));
 }
 
 fn disconnect(st: &mut State) {
@@ -162,11 +162,11 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
                 let key = v["session"]["key"].as_str().ok_or_else(|| anyhow::anyhow!("no session key from Last.fm"))?.to_owned();
                 let session = Session { name: name.clone(), key };
                 let (data_dir, credentials) = {
-                    let st = STATE.lock().unwrap();
+                    let st =crate::sync::lock(&STATE);
                     (st.data_dir.clone(), st.credentials.clone())
                 };
                 let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
-                use_session(&mut STATE.lock().unwrap(), session, queue);
+                use_session(&mut crate::sync::lock(&STATE), session, queue);
                 log::info!("last.fm: signed in as {name}");
                 return Ok(name);
             }
@@ -184,17 +184,17 @@ pub fn now_playing(http: &reqwest::Client, s: &Scrobble) -> impl Future<Output =
 }
 
 fn now_playing_with<F: Future<Output = anyhow::Result<()>> + Send>(state: &Mutex<State>, send: impl FnOnce(Arc<Session>) -> F + Send) -> impl Future<Output = ()> + Send {
-    let session = state.lock().unwrap().session.clone();
+    let session = crate::sync::lock(state).session.clone();
     async move {
         let Some(session) = session else { return };
-        if !is_current(&state.lock().unwrap(), &session) {
+        if !is_current(&crate::sync::lock(state), &session) {
             log::debug!("last.fm: skipping now playing from a replaced session");
             return;
         }
         let result = send(session.clone()).await;
         match result {
             Ok(()) => log::debug!("last.fm: now playing sent"),
-            Err(e) if code(&e) == Some(9) => revoked(&mut state.lock().unwrap(), &session),
+            Err(e) if code(&e) == Some(9) => revoked(&mut crate::sync::lock(state), &session),
             Err(e) => log::warn!("last.fm: now playing failed: {e:#}"),
         }
     }
@@ -228,11 +228,11 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
     s: Scrobble,
     mut send: impl FnMut(Vec<Scrobble>, Arc<Session>) -> F + Send,
 ) -> impl Future<Output = ()> + Send {
-    let session = state.lock().unwrap().session.clone();
+    let session = crate::sync::lock(state).session.clone();
     async move {
         let Some(session) = session else { return };
         {
-            let mut st = state.lock().unwrap();
+            let mut st = crate::sync::lock(state);
             if !is_current(&st, &session) {
                 log::debug!("last.fm: ignoring work from a replaced session");
                 return;
@@ -244,7 +244,7 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
         let _sending = sending.lock().await;
         loop {
             let batch: Vec<Scrobble> = {
-                let st = state.lock().unwrap();
+                let st = crate::sync::lock(state);
                 if !is_current(&st, &session) {
                     log::debug!("last.fm: skipping queued work from a replaced session");
                     return;
@@ -256,7 +256,7 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
             }
             let count = batch.len();
             let result = send(batch, session.clone()).await;
-            let mut st = state.lock().unwrap();
+            let mut st = crate::sync::lock(state);
             // Check and apply the result under one lock, including revoked keys.
             if !is_current(&st, &session) {
                 log::debug!("last.fm: ignoring a response from a replaced session");

@@ -548,7 +548,7 @@ impl Client {
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
+        if let Some((_, _, l)) =crate::sync::lock(&self.recent).iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
             return Ok(l.clone());
         }
         let kept = tokio::task::spawn_blocking({
@@ -641,15 +641,15 @@ impl Client {
         if set.sources.is_empty() || set.incomplete {
             return;
         }
-        let mut recent = self.recent.lock().unwrap();
+        let mut recent =crate::sync::lock(&self.recent);
         if recent.len() == RECENT {
             recent.pop_front();
         }
         recent.push_back((video_id.to_owned(), netease_on, set.clone()));
     }
 
-    pub fn invalidate_recent(&self, video_id: &str) {
-        self.recent.lock().unwrap().retain(|(id, _, _)| id != video_id);
+    pub fn invalidate_recent(&self, video_id: &str) {crate::sync::lock(&
+        self.recent).retain(|(id, _, _)| id != video_id);
     }
 
     pub fn load_custom(&self, video_id: &str) -> Option<LyricsSet> {
@@ -773,7 +773,7 @@ impl Client {
     /// proxy is down or couldn't answer (and, with `direct`, the API should be asked); an
     /// error when it refused the request itself (400), which the API would refuse too.
     async fn fetch_stream_proxy(&self, base: &str, direct: bool, form: &[(&str, String)]) -> anyhow::Result<Option<String>> {
-        if self.proxy_down.lock().unwrap().is_some_and(|at| at.elapsed() < proxy_retry(direct)) {
+        if crate::sync::lock(&self.proxy_down).is_some_and(|at| at.elapsed() < proxy_retry(direct)) {
             return Ok(None);
         }
         let next = if direct { "asking the API directly" } else { "no direct fallback" };
@@ -782,7 +782,7 @@ impl Client {
             Ok(r) => r,
             Err(e) => {
                 log::info!("lyrics proxy: unreachable, {next}: {e}");
-                *self.proxy_down.lock().unwrap() = Some(std::time::Instant::now());
+                *crate::sync::lock(&self.proxy_down) = Some(std::time::Instant::now());
                 return Ok(None);
             }
         };
@@ -803,7 +803,7 @@ impl Client {
             ProxyAnswer::Fallback => {
                 log::info!("lyrics proxy: {status} (x-cache: {cache}), {next}");
                 if proxy_down_for(status) {
-                    *self.proxy_down.lock().unwrap() = Some(std::time::Instant::now());
+                    *crate::sync::lock(&self.proxy_down) = Some(std::time::Instant::now());
                 }
                 Ok(None)
             }
@@ -922,14 +922,14 @@ impl Client {
         if let Some(t) = slot.as_ref().filter(|t| !force_new && jwt_seconds_left(t) > 60) {
             return Ok(t.clone());
         }
-        if self.challenge_failed.lock().unwrap().is_some_and(|at| at.elapsed() < CHALLENGE_RETRY) {
+        if crate::sync::lock(&self.challenge_failed).is_some_and(|at| at.elapsed() < CHALLENGE_RETRY) {
             anyhow::bail!("lyrics verification failed recently; retrying later");
         }
         let profile = self.webview_profile.clone();
         let turnstile = match tokio::task::spawn_blocking(move || crate::turnstile::obtain(profile)).await? {
             Ok(t) => t,
             Err(e) => {
-                *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now());
+                *crate::sync::lock(&self.challenge_failed) = Some(std::time::Instant::now());
                 return Err(e);
             }
         };
@@ -949,7 +949,7 @@ impl Client {
             anyhow::Ok(resp["jwt"].as_str().ok_or_else(|| anyhow::anyhow!("no JWT in response"))?.to_owned())
         }
         .await
-        .inspect_err(|_| *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now()))?;
+        .inspect_err(|_| *crate::sync::lock(&self.challenge_failed) = Some(std::time::Instant::now()))?;
         let _ = std::fs::write(&self.jwt_file, &jwt);
         log::info!("lyrics: new access token ({}h)", jwt_seconds_left(&jwt) / 3600);
         *slot = Some(jwt.clone());
@@ -2392,7 +2392,7 @@ mod incomplete_tests {
         let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
         let client = Client::new(reqwest::Client::new(), &dir);
         let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
-        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
+        let kept = |id: &str| crate::sync::lock(&client.recent).iter().any(|(k, _, _)| k == id);
         client.remember("partial", false, &LyricsSet { sources: sources.clone(), incomplete: true });
         assert!(!kept("partial"), "a source failed: the next play looks again");
         client.remember("none", false, &LyricsSet::default());

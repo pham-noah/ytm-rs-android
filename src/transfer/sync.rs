@@ -292,7 +292,7 @@ impl Transfer {
             .filter(|l| l.version == LINK_VERSION)
             .collect();
         links.sort_by_key(|l| l.name.to_lowercase());
-        *self.rows.lock().unwrap() = links.iter().map(Link::row).collect();
+        *crate::sync::lock(&self.rows) = links.iter().map(Link::row).collect();
         let auto = std::fs::read_to_string(self.dir().join("sync")).ok();
         let auto = Auto::ALL.into_iter().find(|a| Some(a.key()) == auto.as_deref().map(str::trim)).unwrap_or(Auto::Hours);
         self.auto.store(auto as u8, Ordering::Relaxed);
@@ -312,21 +312,21 @@ impl Transfer {
     }
 
     /// The links as their rows show them.
-    pub fn rows(&self) -> Vec<Row> {
-        self.rows.lock().unwrap().clone()
+    pub fn rows(&self) -> Vec<Row> {crate::sync::lock(&
+        self.rows).clone()
     }
 
     /// The first link of this account's that needs the user: songs to review, or a
     /// problem only they can put right.
     pub fn needs_you(&self, api: &Api) -> Option<Row> {
-        let scope = Self::scope(api)?;
-        self.rows.lock().unwrap().iter().find(|r| r.account == scope && (r.to_review > 0 || r.problem.is_some())).cloned()
+        let scope = Self::scope(api)?;crate::sync::lock(&
+        self.rows).iter().find(|r| r.account == scope && (r.to_review > 0 || r.problem.is_some())).cloned()
     }
 
     /// "Added 4 songs to Road Trip", from checks that ran on their own; and why a check
     /// that was asked for failed.
     pub fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut self.notices.lock().unwrap())
+        std::mem::take(&mut crate::sync::lock(&self.notices))
     }
 
     /// Keep `link` (in place of the one for the same Spotify playlist) and write it.
@@ -342,7 +342,7 @@ impl Transfer {
         if let Err(e) = write() {
             log::warn!("couldn't save the synced playlist: {e:#}");
         }
-        let mut links = self.links.lock().unwrap();
+        let mut links =crate::sync::lock(&self.links);
         match links.iter_mut().find(|l| l.key == link.key) {
             Some(l) => *l = link,
             None => {
@@ -350,23 +350,23 @@ impl Transfer {
                 links.sort_by_key(|l| l.name.to_lowercase());
             }
         }
-        *self.rows.lock().unwrap() = links.iter().map(Link::row).collect();
+        *crate::sync::lock(&self.rows) = links.iter().map(Link::row).collect();
     }
 
-    pub fn link(&self, key: &str) -> Option<Link> {
-        self.links.lock().unwrap().iter().find(|l| l.key == key).cloned()
+    pub fn link(&self, key: &str) -> Option<Link> {crate::sync::lock(&
+        self.links).iter().find(|l| l.key == key).cloned()
     }
 
     /// The Spotify playlist being checked now.
-    pub fn checking(&self) -> Option<String> {
-        self.checking.lock().unwrap().clone()
+    pub fn checking(&self) -> Option<String> {crate::sync::lock(&
+        self.checking).clone()
     }
 
     /// Stop syncing: the YouTube Music playlist stays as it is.
     pub fn unlink(&self, key: &str) {
-        let _ = std::fs::remove_file(self.links_dir().join(format!("{key}.json")));
-        self.links.lock().unwrap().retain(|l| l.key != key);
-        self.rows.lock().unwrap().retain(|r| r.key != key);
+        let _ = std::fs::remove_file(self.links_dir().join(format!("{key}.json")));crate::sync::lock(&
+        self.links).retain(|l| l.key != key);crate::sync::lock(&
+        self.rows).retain(|r| r.key != key);
     }
 
     /// Whether songs removed on Spotify are removed from the link's playlist too. From
@@ -380,13 +380,13 @@ impl Transfer {
 
     /// The link that adds to this playlist, when it's this account's.
     pub fn row_for_playlist(&self, id: &str, api: &Api) -> Option<Row> {
-        let scope = Self::scope(api)?;
-        self.rows.lock().unwrap().iter().find(|r| r.account == scope && r.parts.iter().any(|p| p == id)).cloned()
+        let scope = Self::scope(api)?;crate::sync::lock(&
+        self.rows).iter().find(|r| r.account == scope && r.parts.iter().any(|p| p == id)).cloned()
     }
 
     /// Signed in to Spotify again: the links that were waiting for it are due at once.
     pub(super) fn spotify_signed_in(&self) {
-        let waiting: Vec<Link> = self.links.lock().unwrap().iter().filter(|l| l.problem == Some(Problem::SpotifySignIn)).cloned().collect();
+        let waiting: Vec<Link> =crate::sync::lock(&self.links).iter().filter(|l| l.problem == Some(Problem::SpotifySignIn)).cloned().collect();
         for mut link in waiting {
             (link.problem, link.error, link.failures, link.last_tried) = (None, None, 0, None);
             self.put_link(link);
@@ -467,7 +467,7 @@ impl Transfer {
         }
         {
             // One at a time.
-            let mut checking = self.checking.lock().unwrap();
+            let mut checking =crate::sync::lock(&self.checking);
             if checking.is_some() {
                 return;
             }
@@ -484,11 +484,11 @@ impl Transfer {
                         LinkDest::Playlists { title, .. } => title.clone(),
                         LinkDest::Liked => crate::tr!("transfer-liked-songs").to_owned(),
                     };
-                    if scheduled && link.last_added > 0 {
-                        self.notices.lock().unwrap().push(crate::tr!("sync-notice", count = link.last_added, name = to.as_str()));
+                    if scheduled && link.last_added > 0 {crate::sync::lock(&
+                        self.notices).push(crate::tr!("sync-notice", count = link.last_added, name = to.as_str()));
                     }
-                    if scheduled && link.last_removed > 0 {
-                        self.notices.lock().unwrap().push(crate::tr!("sync-notice-removed", count = link.last_removed, name = to.as_str()));
+                    if scheduled && link.last_removed > 0 {crate::sync::lock(&
+                        self.notices).push(crate::tr!("sync-notice-removed", count = link.last_removed, name = to.as_str()));
                     }
                 }
                 Err(e) => {
@@ -496,14 +496,14 @@ impl Transfer {
                     link.problem = problem(&e);
                     link.failures += 1;
                     link.error = Some(e.to_string());
-                    if !scheduled && link.problem.is_none() {
-                        self.notices.lock().unwrap().push(e.to_string());
+                    if !scheduled && link.problem.is_none() {crate::sync::lock(&
+                        self.notices).push(e.to_string());
                     }
                 }
             }
             self.put_link(link);
         }
-        *self.checking.lock().unwrap() = None;
+        *crate::sync::lock(&self.checking) = None;
         self.wake();
     }
 
@@ -521,7 +521,7 @@ impl Transfer {
             loop {
                 let due = {
                     let (auto, at) = (this.auto(), now());
-                    let links = this.links.lock().unwrap();
+                    let links =crate::sync::lock(&this.links);
                     links.iter().find(|l| this.own_link(l, &api) && l.due(auto, at, started)).map(|l| l.key.clone())
                 };
                 match due.filter(|_| !this.running()) {

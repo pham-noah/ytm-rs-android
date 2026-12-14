@@ -172,10 +172,10 @@ static HTTP: std::sync::RwLock<Option<reqwest::Client>> = std::sync::RwLock::new
 /// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
 /// picks another exit: pooled connections would otherwise stay on the old one.
 pub fn http() -> reqwest::Client {
-    if let Some(c) = HTTP.read().unwrap().as_ref() {
+    if let Some(c) =crate::sync::read(&HTTP).as_ref() {
         return c.clone();
-    }
-    HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
+    } crate::sync::write(&
+    HTTP).get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
 }
 
 fn build_for(n: u32) -> reqwest::Client {
@@ -225,7 +225,7 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
         if let Ok(((n, c), _)) = futures_util::future::select_ok(tries.map(Box::pin)).await {
             log::info!("proxy: switched to another exit (circuit {n})");
             CIRCUIT.store(n, Relaxed);
-            *HTTP.write().unwrap() = Some(c);
+            *crate::sync::write(&HTTP) = Some(c);
             return true;
         }
     }

@@ -202,7 +202,7 @@ impl App {
     /// half its length or 4 minutes (songs under 30 s don't count). Runs every frame, like
     /// Discord's.
     pub(super) fn sync_scrobbles(&mut self) {
-        let result = self.lastfm_result.lock().unwrap().take();
+        let result =crate::sync::lock(&self.lastfm_result).take();
         if let Some(r) = result {
             match r {
                 Ok(name) => {
@@ -220,7 +220,7 @@ impl App {
         if !self.window_hidden && crate::lastfm::take_revoked() && self.lastfm_user.take().is_some() {
             self.toast(crate::tr!("settings-lastfm-signed-out"));
         }
-        let result = self.listenbrainz_result.lock().unwrap().take();
+        let result =crate::sync::lock(&self.listenbrainz_result).take();
         if let Some(r) = result {
             match r {
                 Ok(name) => {
@@ -294,7 +294,7 @@ impl App {
         let (busy, result, http, backend) = (self.lastfm_busy.clone(), self.lastfm_result.clone(), self.backend.http(), self.backend.clone());
         self.backend.spawn(async move {
             let r = crate::lastfm::sign_in(&http).await.map_err(|e| format!("{e:#}"));
-            *result.lock().unwrap() = Some(r);
+            *crate::sync::lock(&result) = Some(r);
             busy.store(false, Ordering::Relaxed);
             backend.wake();
         });
@@ -317,7 +317,7 @@ impl App {
         let (busy, result, http, backend) = (self.listenbrainz_busy.clone(), self.listenbrainz_result.clone(), self.backend.http(), self.backend.clone());
         self.backend.spawn(async move {
             let r = crate::listenbrainz::connect(&http, &server, &token).await.map_err(|e| format!("{e:#}"));
-            *result.lock().unwrap() = Some(r);
+            *crate::sync::lock(&result) = Some(r);
             busy.store(false, Ordering::Relaxed);
             backend.wake();
         });
@@ -601,7 +601,7 @@ impl App {
             .await;
             match res {
                 Ok(path) => {
-                    *slot.lock().unwrap() = Some((video_id, format!("file://{}", path.display())));
+                    *crate::sync::lock(&slot) = Some((video_id, format!("file://{}", path.display())));
                     b.wake();
                 }
                 Err(e) => log::debug!("media cover: {e:#}"),
@@ -669,25 +669,25 @@ mod tests {
         let ctx = egui::Context::default();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let a = asked.clone();
-        ctx.set_request_repaint_callback(move |info| a.lock().unwrap().push(info.delay));
+        ctx.set_request_repaint_callback(move |info| crate::sync::lock(&a).push(info.delay));
         let run = |n| {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pass(ui.ctx(), n));
             out.textures_delta.clear();
         };
         // Settle until nothing asks for a repaint any more.
-        for _ in 0..20 {
-            asked.lock().unwrap().clear();
+        for _ in 0..20 {crate::sync::lock(&
+            asked).clear();
             run(usize::MAX);
-            if asked.lock().unwrap().is_empty() {
+            if crate::sync::lock(&asked).is_empty() {
                 break;
             }
         }
-        assert!(asked.lock().unwrap().is_empty(), "never idle");
+        assert!(crate::sync::lock(&asked).is_empty(), "never idle");
         ctx.request_repaint();
         for n in 0..3 {
             run(n);
-        }
-        asked.lock().unwrap().clone()
+        } crate::sync::lock(&
+        asked).clone()
     }
 
     /// A tray click waits out the double-click time before it plays or pauses, and the

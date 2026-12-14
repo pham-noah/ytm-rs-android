@@ -573,12 +573,12 @@ impl Background {
 
     /// Queue new art; it is uploaded on the GL thread at the next paint.
     pub fn set_art(&self, art: Art) {
-        *self.pending.lock().unwrap() = Some(art);
+        *crate::sync::lock(&self.pending) = Some(art);
     }
 
     /// Show this in place of the current art right away (a video's picture).
     pub fn set_live(&self, art: Art) {
-        *self.live.lock().unwrap() = Some(art);
+        *crate::sync::lock(&self.live) = Some(art);
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, p: Params) {
@@ -590,10 +590,10 @@ impl Background {
         let (gl_state, pending, live) = (self.gl.clone(), self.pending.clone(), self.live.clone());
         let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
             let gl = painter.gl();
-            let mut guard = gl_state.lock().unwrap();
+            let mut guard =crate::sync::lock(&gl_state);
             let Some(s) = guard.as_mut() else { return };
             unsafe {
-                if let Some(art) = pending.lock().unwrap().take() {
+                if let Some(art) =crate::sync::lock(&pending).take() {
                     // New art goes into the other slot; the app animates `blend` 0→1.
                     s.cur ^= 1;
                     upload(gl, s.tex[s.cur], &art);
@@ -602,7 +602,7 @@ impl Background {
                         s.still.art = s.still.art.wrapping_add(1);
                     }
                 }
-                if let Some(art) = live.lock().unwrap().take() {
+                if let Some(art) =crate::sync::lock(&live).take() {
                     upload(gl, s.tex[s.cur], &art);
                 }
                 gl.use_program(Some(s.program));
@@ -644,7 +644,7 @@ impl Background {
     }
 
     pub fn destroy(&self, gl: &glow::Context) {
-        if let Some(s) = self.gl.lock().unwrap().take() {
+        if let Some(s) =crate::sync::lock(&self.gl).take() {
             unsafe {
                 gl.delete_program(s.program);
                 gl.delete_vertex_array(s.vao);
@@ -682,12 +682,12 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         resources: &mut eframe::egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(s) = resources.get_mut::<Wgpu>() else { return Vec::new() };
-        if let Some(art) = self.pending.lock().unwrap().take() {
+        if let Some(art) =crate::sync::lock(&self.pending).take() {
             // New art goes into the other slot; the app animates `blend` 0→1.
             s.cur ^= 1;
             upload_wgpu(queue, &s.tex[s.cur], &art);
         }
-        if let Some(art) = self.live.lock().unwrap().take() {
+        if let Some(art) =crate::sync::lock(&self.live).take() {
             upload_wgpu(queue, &s.tex[s.cur], &art);
         }
         let p = &self.p;
@@ -872,7 +872,7 @@ pub fn set_glass_on(on: bool) {
 /// Whether panels are really frosted now. If not, they stay opaque enough to read over
 /// what's behind them.
 pub fn glass_ready() -> bool {
-    GLASS_ON.load(Ordering::Relaxed) && GLASS.get().is_some_and(|g| g.lock().unwrap().is_some())
+    GLASS_ON.load(Ordering::Relaxed) && GLASS.get().is_some_and(|g| crate::sync::lock(g).is_some())
 }
 
 /// Make the programs. Failing only leaves panels with their plain tint.
@@ -889,7 +889,7 @@ pub fn install_glass(gl: &glow::Context) {
 }
 
 pub fn destroy_glass(gl: &glow::Context) {
-    if let Some(g) = GLASS.get().and_then(|g| g.lock().unwrap().take()) {
+    if let Some(g) = GLASS.get().and_then(|g| crate::sync::lock(g).take()) {
         unsafe {
             gl.delete_program(g.down.program);
             gl.delete_program(g.up.program);
@@ -968,7 +968,7 @@ fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32, 
     let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
         let gl = painter.gl();
         let Some(lock) = GLASS.get() else { return };
-        let mut guard = lock.lock().unwrap();
+        let mut guard = crate::sync::lock(lock);
         let Some(g) = guard.as_mut() else { return };
         unsafe { draw_frost(gl, g, &info, f, bright, edges) };
     });

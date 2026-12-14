@@ -61,7 +61,7 @@ impl HttpImages {
 /// become a texture (one that can't be decoded) would otherwise stay: past the budget,
 /// others go. One still wanted just comes again, mostly from the disk.
 fn store(cache: &Mutex<HashMap<String, Entry>>, uri: &str, entry: Entry) {
-    let mut cache = cache.lock().unwrap();
+    let mut cache = crate::sync::lock(cache);
     let Some(slot) = cache.get_mut(uri) else { return };
     *slot = entry;
     let mut total: usize = cache.values().map(|e| if let Entry::Ready(b, _) = e { b.len() } else { 0 }).sum();
@@ -117,7 +117,7 @@ impl BytesLoader for HttpImages {
         if !is_http(uri) && !uri.starts_with(FILE_COVER) {
             return Err(LoadError::NotSupported);
         }
-        let mut cache = self.cache.lock().unwrap();
+        let mut cache =crate::sync::lock(&self.cache);
         match cache.get(uri) {
             Some(Entry::Ready(bytes, mime)) => {
                 return Ok(BytesPoll::Ready {
@@ -181,12 +181,12 @@ impl BytesLoader for HttpImages {
         Ok(BytesPoll::Pending { size: None })
     }
 
-    fn forget(&self, uri: &str) {
-        self.cache.lock().unwrap().remove(uri);
+    fn forget(&self, uri: &str) {crate::sync::lock(&
+        self.cache).remove(uri);
     }
 
-    fn forget_all(&self) {
-        self.cache.lock().unwrap().clear();
+    fn forget_all(&self) {crate::sync::lock(&
+        self.cache).clear();
     }
 
     fn byte_size(&self) -> usize {
@@ -201,8 +201,8 @@ impl BytesLoader for HttpImages {
             .sum()
     }
 
-    fn has_pending(&self) -> bool {
-        self.cache.lock().unwrap().values().any(|e| matches!(e, Entry::Pending))
+    fn has_pending(&self) -> bool {crate::sync::lock(&
+        self.cache).values().any(|e| matches!(e, Entry::Pending))
     }
 }
 
@@ -251,7 +251,7 @@ impl TextureLoader for Textures {
             return Err(LoadError::NotSupported);
         }
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state =crate::sync::lock(&self.state);
             let pass = state.pass;
             if let Some(t) = state.cache.get_mut(uri).filter(|t| t.options == options) {
                 t.last_used = pass;
@@ -272,7 +272,7 @@ impl TextureLoader for Textures {
                 for l in loaders.image.lock().iter() {
                     l.forget(uri);
                 }
-                let mut state = self.state.lock().unwrap();
+                let mut state =crate::sync::lock(&self.state);
                 let last_used = state.pass;
                 state.cache.insert(uri.to_owned(), Texture { handle, options, size, last_used, drawn: Instant::now() });
                 Ok(TexturePoll::Ready { texture })
@@ -280,16 +280,16 @@ impl TextureLoader for Textures {
         }
     }
 
-    fn forget(&self, uri: &str) {
-        self.state.lock().unwrap().cache.remove(uri);
+    fn forget(&self, uri: &str) {crate::sync::lock(&
+        self.state).cache.remove(uri);
     }
 
-    fn forget_all(&self) {
-        self.state.lock().unwrap().cache.clear();
+    fn forget_all(&self) {crate::sync::lock(&
+        self.state).cache.clear();
     }
 
     fn end_pass(&self, pass_index: u64) {
-        let mut state = self.state.lock().unwrap();
+        let mut state =crate::sync::lock(&self.state);
         state.pass = pass_index;
         state.cache.retain(|_, t| t.handle.byte_size() < BIG || t.drawn.elapsed() < BIG_UNUSED);
         let mut total = state.cache.values().map(|t| t.handle.byte_size()).sum::<usize>();
@@ -309,7 +309,7 @@ impl TextureLoader for Textures {
         }
     }
 
-    fn byte_size(&self) -> usize {
-        self.state.lock().unwrap().cache.values().map(|t| t.handle.byte_size()).sum()
+    fn byte_size(&self) -> usize {crate::sync::lock(&
+        self.state).cache.values().map(|t| t.handle.byte_size()).sum()
     }
 }
