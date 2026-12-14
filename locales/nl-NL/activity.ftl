@@ -42,5 +42,6 @@ status-signed-out = Uitgelogd
 status-switched-channel = Gewisseld naar { $name }
 status-skipped-track = ‘{ $title }’ overgeslagen: { $reason }
 status-track-failed = ‘{ $title }’ kan niet worden afgespeeld: { $reason }
+status-track-offline = You're offline: “{ $title }” needs a network connection to play. Check you're connected and press play.
 status-track-from-device = ‘{ $title }’ is overgenomen van je andere apparaat. Druk op Afspelen om verder te gaan.
 status-track-disconnected = De verbinding viel weg tijdens ‘{ $title }’. Druk op Afspelen om verder te gaan.

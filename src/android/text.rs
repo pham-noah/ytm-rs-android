@@ -14,7 +14,7 @@ use super::{CTX, call, rust_string};
 static PENDING: Mutex<Vec<egui::Event>> = Mutex::new(Vec::new());
 
 fn push(events: impl IntoIterator<Item = egui::Event>) {
-    PENDING.lock().unwrap().extend(events);
+    crate::sync::lock(&PENDING).extend(events);
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }
@@ -27,7 +27,7 @@ fn key(key: egui::Key) -> [egui::Event; 2] {
 
 /// What was typed since the last frame, for the frame's input.
 pub fn take() -> Vec<egui::Event> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+    std::mem::take(&mut *crate::sync::lock(&PENDING))
 }
 
 /// Whether the keyboard was last asked to show.
@@ -36,7 +36,7 @@ static SHOWN: Mutex<bool> = Mutex::new(false);
 /// Show the keyboard while a text field has focus, hide it when none has. Called after
 /// each frame; only changes reach Java.
 pub fn follow_focus(wants: bool) {
-    let mut shown = SHOWN.lock().unwrap();
+    let mut shown = crate::sync::lock(&SHOWN);
     if *shown != wants {
         *shown = wants;
         call("setKeyboard", "(Z)V", |_| Ok(vec![jni::objects::JValueOwned::Bool(wants as u8)]));
@@ -75,7 +75,7 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onKey(_env: JNIEnv
 /// the text field gives up focus, so tapping it again brings the keyboard back.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onKeyboardHidden(_env: JNIEnv, _class: JClass) {
-    *SHOWN.lock().unwrap() = false;
+    *crate::sync::lock(&SHOWN) = false;
     if let Some(c) = CTX.get() {
         c.memory_mut(|m| {
             if let Some(id) = m.focused() {

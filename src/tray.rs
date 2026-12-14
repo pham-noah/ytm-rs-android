@@ -371,13 +371,13 @@ mod gtk_thread {
 
 fn push(cmd: Cmd, wake: &impl Fn()) {
     INTERACTING.store(true, Ordering::Relaxed);
-    PENDING.lock().unwrap().push(cmd);
+    crate::sync::lock(&PENDING).push(cmd);
     wake();
 }
 
 /// Clicks since the last call.
 pub fn take() -> Vec<Cmd> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+    std::mem::take(&mut *crate::sync::lock(&PENDING))
 }
 
 /// The UI may be losing focus because a tray icon or menu is being used.

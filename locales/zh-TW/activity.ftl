@@ -43,5 +43,6 @@ status-signed-out = 已登出
 status-switched-channel = 切換至 { $name }
 status-skipped-track = 已跳過「{ $title }」：{ $reason }
 status-track-failed = 無法播放「{ $title }」：{ $reason }
+status-track-offline = You're offline: “{ $title }” needs a network connection to play. Check you're connected and press play.
 status-track-from-device = 已從其他裝置接續播放「{ $title }」。按播放繼續
 status-track-disconnected = 播放「{ $title }」時失去連線。按播放繼續

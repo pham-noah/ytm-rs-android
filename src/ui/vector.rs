@@ -392,7 +392,7 @@ pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32)
     use std::sync::{Mutex, OnceLock};
 
     static ICONS: OnceLock<Mutex<HashMap<&'static str, &'static crate::preset::VectorIcon>>> = OnceLock::new();
-    let icon = *ICONS.get_or_init(Mutex::default).lock().unwrap().entry(d).or_insert_with(|| {
+    let icon = *crate::sync::lock(ICONS.get_or_init(Mutex::default)).entry(d).or_insert_with(|| {
         Box::leak(Box::new(crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: d.to_owned(), flip: false, stroke: 2.0 }))
     });
     paint_icon(ui, "lucide", icon, center, size, color);

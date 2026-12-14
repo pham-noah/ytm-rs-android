@@ -44,5 +44,6 @@ status-signed-out = Вихід виконано
 status-switched-channel = Вибрано канал { $name }
 status-skipped-track = Трек «{ $title }» пропущено: { $reason }
 status-track-failed = Не вдалося відтворити «{ $title }»: { $reason }
+status-track-offline = You're offline: “{ $title }” needs a network connection to play. Check you're connected and press play.
 status-track-from-device = Трек «{ $title }» підхоплено з іншого пристрою. Натисніть відтворення, щоб продовжити.
 status-track-disconnected = З’єднання перервалося під час «{ $title }». Натисніть відтворення, щоб продовжити.

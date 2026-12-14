@@ -277,14 +277,14 @@ impl Session {
 
     /// The `Set-Cookie` lines collected since the last call.
     pub fn take_replaced(&self) -> Vec<String> {
-        std::mem::take(&mut *self.replaced.lock().unwrap())
+        std::mem::take(&mut *crate::sync::lock(&self.replaced))
     }
 
     /// Note a response's `Set-Cookie` lines for the API to take in.
     pub fn note_replaced(&self, headers: &reqwest::header::HeaderMap) {
         let lines: Vec<String> = headers.get_all("set-cookie").iter().filter_map(|c| c.to_str().ok().map(str::to_owned)).collect();
         if !lines.is_empty() {
-            self.replaced.lock().unwrap().extend(lines);
+            crate::sync::lock(&self.replaced).extend(lines);
         }
     }
 

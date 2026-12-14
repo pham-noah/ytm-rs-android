@@ -931,7 +931,7 @@ pub(super) fn phone_style(base: &'static crate::preset::LyricStyle) -> &'static 
     if !cfg!(target_os = "android") {
         return base;
     }
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = crate::sync::lock(&CACHE);
     if let Some((b, s)) = *cache
         && std::ptr::eq(b, base)
     {

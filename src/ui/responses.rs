@@ -21,7 +21,7 @@ impl App {
         // The desktop build uses it (for a dialog's frame); the phone has none of those.
         #[cfg(target_os = "android")]
         let _ = ctx;
-        let cover = self.media_cover.lock().unwrap().take();
+        let cover = crate::sync::lock(&self.media_cover).take();
         // The listed track's art.
         if let Some((id, file)) = cover
             && self.current().is_some_and(|t| t.id == id)
@@ -1155,7 +1155,17 @@ impl App {
                 });
                 return;
             }
+            let offline = is_offline(&msg);
             let reason = if age_restricted { crate::tr!("status-age-restricted") } else { msg.as_str() };
+            if offline && has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+                // No network: every next song will fail the same way, so stopping on this
+                // one with the offline message is more useful than skipping through the
+                // queue burning a stream attempt each.
+                self.skip_streak = 0;
+                self.buffering = false;
+                self.toast(crate::tr!("status-track-offline", title = title.as_str()));
+                return;
+            }
             if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
                 // Don't stall the queue on one unplayable song.
                 self.skip_streak += 1;
@@ -1371,6 +1381,26 @@ mod download_summary_tests {
 enum AccountBlock {
     Premium,
     SignIn,
+}
+
+/// Whether a play failure reads as "no network" rather than "this song is broken":
+/// a name that won't resolve, a connection refused/timed out, or a TLS failure all
+/// mean the device can't reach the servers at all. Matched against the lowered
+/// message, the same way `account_block` reads its own.
+fn is_offline(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("dns error")
+        || m.contains("failed to lookup")
+        || m.contains("name or service not known")
+        || m.contains("temporary failure in name resolution")
+        || m.contains("connection refused")
+        || m.contains("connection timed out")
+        || m.contains("timed out")
+        || m.contains("network is unreachable")
+        || m.contains("no route to host")
+        || m.contains("error sending request")
+        || m.contains("tls")
+        || m.contains("certificate")
 }
 
 fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {

@@ -1132,7 +1132,7 @@ mod frame {
     /// Until the maximize button is drawn again this frame, the window has none. A button
     /// that wasn't drawn last frame (the mini player, full screen) lets go of the pointer.
     pub fn snap_forget() {
-        let mut s = SNAP.lock().unwrap();
+        let mut s = crate::sync::lock(&SNAP);
         s.rect = None;
         if !std::mem::take(&mut s.drawn) {
             (s.hovered, s.down, s.clicked) = (false, false, false);
@@ -1148,7 +1148,7 @@ mod frame {
         let ppp = ctx.pixels_per_point();
         // Up, not to the nearest: a pixel row half in the resize strip above stays the strip's.
         let px = |v: f32| (v * ppp).ceil() as i32;
-        let mut s = SNAP.lock().unwrap();
+        let mut s = crate::sync::lock(&SNAP);
         s.ctx.get_or_insert_with(|| ctx.clone());
         // Not under a dialog, where egui keeps the pointer from the button too.
         if !ctx.memory(|m| m.allows_interaction(ui.layer_id())) {
@@ -1165,7 +1165,7 @@ mod frame {
     /// pointer's moves and presses there as the frame's. None for what goes on as usual.
     fn snap_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let on_button = wparam.0 == HTMAXBUTTON as usize;
-        let mut s = SNAP.lock().unwrap();
+        let mut s = crate::sync::lock(&SNAP);
         let before = (s.hovered, s.down);
         let result = match msg {
             WM_NCHITTEST => {

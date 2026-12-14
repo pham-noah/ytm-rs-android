@@ -374,7 +374,7 @@ impl App {
                     }
                     Dialog::EditPlaylist { id, title, description, privacy, thumbs, cover } => {
                         let picked = {
-                            let mut slot = self.picked_cover.lock().unwrap();
+                            let mut slot = crate::sync::lock(&self.picked_cover);
                             if slot.as_ref().is_some_and(|(of, _)| of == id) { slot.take().map(|(_, r)| r) } else { None }
                         };
                         match picked {
@@ -515,13 +515,13 @@ impl App {
                             .pick_file()
                     });
                     if let Some(path) = path {
-                        *slot.lock().unwrap() = Some(import_lyrics(&path, song_ms));
+                        *crate::sync::lock(&slot) = Some(import_lyrics(&path, song_ms));
                         ctx.request_repaint();
                     }
                 });
             }
         }
-        if let Some(picked) = d.picked_import.lock().unwrap().take() {
+        if let Some(picked) = crate::sync::lock(&d.picked_import).take() {
             match picked {
                 Ok(lyrics) => {
                     let edit = self.lyric_edits.begin(&d.video_id);

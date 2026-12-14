@@ -60,13 +60,13 @@ impl Solver {
         if let Some((p, _)) = cached.as_ref().filter(|(_, at)| at.elapsed() < PLAYER_TTL) {
             return Ok(p.clone());
         }
-        if self.failed.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+        if crate::sync::lock(&self.failed).is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
             anyhow::bail!("the player couldn't be prepared a moment ago");
         }
         let res = self.prepare(http).await;
         match &res {
             Ok(p) => *cached = Some((p.clone(), Instant::now())),
-            Err(_) => *self.failed.lock().unwrap() = Some(Instant::now()),
+            Err(_) => *crate::sync::lock(&self.failed) = Some(Instant::now()),
         }
         res
     }
@@ -133,7 +133,7 @@ impl Solver {
 
     /// Hand a job to the worker, starting it if it has exited.
     fn send(&self, mut job: Job) -> anyhow::Result<()> {
-        let mut worker = self.worker.lock().unwrap();
+        let mut worker = crate::sync::lock(&self.worker);
         if let Some(tx) = worker.as_ref() {
             match tx.send(job) {
                 Ok(()) => return Ok(()),

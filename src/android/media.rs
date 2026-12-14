@@ -108,7 +108,7 @@ pub struct Media {
 
 impl Media {
     pub fn new(_hwnd: Option<*mut std::ffi::c_void>, tx: Sender<MediaControlEvent>, direct: Direct, wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        *HANDLER.lock().unwrap() = Some((tx, direct.clone(), Arc::new(wake)));
+        *crate::sync::lock(&HANDLER) = Some((tx, direct.clone(), Arc::new(wake)));
         Some(Self { direct, sent: None, track: None, queue_sig: None })
     }
 
@@ -222,7 +222,7 @@ impl Media {
 /// `Bridge.onQueuePlay(index)`: a song picked in the browser's up-next tree.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onQueuePlay(_env: JNIEnv, _class: JClass, index: jint) {
-    if let Some((tx, _direct, wake)) = HANDLER.lock().unwrap().as_ref() {
+    if let Some((tx, _direct, wake)) = crate::sync::lock(&HANDLER).as_ref() {
         let _ = tx.send(MediaControlEvent::PlayAt(index.max(0) as usize));
         wake();
     }
@@ -241,7 +241,7 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onMediaCommand(_en
         6 => MediaControlEvent::SetPosition(MediaPosition(Duration::from_millis(arg.max(0) as u64))),
         _ => return,
     };
-    if let Some((tx, direct, wake)) = HANDLER.lock().unwrap().as_ref() {
+    if let Some((tx, direct, wake)) = crate::sync::lock(&HANDLER).as_ref() {
         if !direct.handle(&ev) {
             let _ = tx.send(ev);
         }

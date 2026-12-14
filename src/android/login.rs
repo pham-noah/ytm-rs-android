@@ -33,7 +33,7 @@ pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Sen
         return;
     }
     // A sign-in still open (shouldn't happen: the button is disabled meanwhile) ends as cancelled.
-    if let Some(old) = PENDING.lock().unwrap().replace(Box::new(done)) {
+    if let Some(old) = crate::sync::lock(&PENDING).replace(Box::new(done)) {
         old(Outcome::Cancelled);
     }
     call("startLogin", "(Ljava/lang/String;)V", |env| {
@@ -61,7 +61,7 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onLoginResult(mut 
         1 => Outcome::Cancelled,
         _ => Outcome::Failed(value),
     };
-    if let Some(done) = PENDING.lock().unwrap().take() {
+    if let Some(done) = crate::sync::lock(&PENDING).take() {
         // Off the JNI thread: `done` may do network work.
         std::thread::spawn(move || done(outcome));
     }

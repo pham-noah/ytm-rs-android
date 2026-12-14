@@ -46,5 +46,6 @@ status-signed-out = تم تسجيل الخروج
 status-switched-channel = تم التبديل إلى { $name }
 status-skipped-track = تخطي «{ $title }»: { $reason }
 status-track-failed = تعذّر تشغيل «{ $title }»: { $reason }
+status-track-offline = You're offline: “{ $title }” needs a network connection to play. Check you're connected and press play.
 status-track-from-device = تم استئناف «{ $title }» من جهازك الآخر. اضغط على تشغيل للمتابعة.
 status-track-disconnected = فُقد الاتصال أثناء تشغيل «{ $title }». اضغط على تشغيل للمتابعة.

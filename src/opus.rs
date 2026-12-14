@@ -68,7 +68,7 @@ impl Read for Media {
             let start = self.pos;
             self.pos += n as u64;
             if self.pos > self.len.saturating_sub(TAIL_BYTES as u64) {
-                self.tail.lock().unwrap().record(start, &buf[..n]);
+                crate::sync::lock(&self.tail).record(start, &buf[..n]);
             }
         }
         Ok(n)
@@ -183,7 +183,7 @@ impl OpusSource {
                 Ok(n) => {
                     let mut frames = n.saturating_sub(packet.trim_end as usize);
                     if is_last && self.webm {
-                        let tail = self.tail.lock().unwrap();
+                        let tail = crate::sync::lock(&self.tail);
                         let trim = discard_padding_frames(&tail.bytes, &packet.data);
                         frames = frames.saturating_sub(trim);
                     }

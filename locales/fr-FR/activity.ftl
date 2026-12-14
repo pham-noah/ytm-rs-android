@@ -42,5 +42,6 @@ status-signed-out = Déconnecté
 status-switched-channel = Passage à { $name }
 status-skipped-track = « { $title } » ignoré : { $reason }
 status-track-failed = Impossible de lire « { $title } » : { $reason }
+status-track-offline = You're offline: “{ $title }” needs a network connection to play. Check you're connected and press play.
 status-track-from-device = « { $title } » repris depuis votre autre appareil. Appuyez sur Lecture pour continuer.
 status-track-disconnected = Connexion perdue pendant « { $title } ». Appuyez sur Lecture pour reprendre.

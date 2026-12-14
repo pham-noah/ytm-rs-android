@@ -1897,7 +1897,7 @@ fn upload_row(r: &Value) -> Option<Track> {
         confirm["confirmButton"]["buttonRenderer"]["command"]["musicDeletePrivatelyOwnedEntityCommand"]["entityId"].as_str()
     });
     if let Some(e) = entity {
-        UPLOAD_ENTITIES.lock().unwrap().insert(t.id.clone(), e.to_owned());
+        crate::sync::lock(&UPLOAD_ENTITIES).insert(t.id.clone(), e.to_owned());
     }
     Some(t)
 }
@@ -1908,7 +1908,7 @@ static UPLOAD_ENTITIES: std::sync::LazyLock<std::sync::Mutex<std::collections::H
 
 /// What deletes `video_id` from the account's uploads, if it's one of them.
 pub fn upload_entity(video_id: &str) -> Option<String> {
-    UPLOAD_ENTITIES.lock().unwrap().get(video_id).cloned()
+    crate::sync::lock(&UPLOAD_ENTITIES).get(video_id).cloned()
 }
 
 /// "2020", or with the mark some languages write after it ("2020年", "2020년").

@@ -459,7 +459,7 @@ const PORTS_WAIT: Duration = Duration::from_secs(20);
 impl Ports {
     fn take() -> anyhow::Result<Self> {
         let (held, freed) = &PORTS;
-        let (mut held, _) = freed.wait_timeout_while(held.lock().unwrap(), PORTS_WAIT, |h| *h).unwrap();
+        let (mut held, _) = freed.wait_timeout_while(crate::sync::lock(held), PORTS_WAIT, |h| *h).unwrap();
         if *held {
             return Err(anyhow!("another connection to a speaker still has them").context(Failure::ClockPorts));
         }
@@ -471,7 +471,7 @@ impl Ports {
 impl Drop for Ports {
     fn drop(&mut self) {
         let (held, freed) = &PORTS;
-        *held.lock().unwrap() = false;
+        *crate::sync::lock(held) = false;
         freed.notify_all();
     }
 }
@@ -501,7 +501,7 @@ impl Clock {
                         if let Ok((n, sender)) = s.recv_from(&mut buf)
                             && sender.ip() == from
                         {
-                            heard(&mut state.lock().unwrap(), &buf[..n], Instant::now());
+                            heard(&mut crate::sync::lock(&state), &buf[..n], Instant::now());
                         }
                     }
                 }
@@ -526,7 +526,7 @@ impl Clock {
 
     /// Its identity, and what it reads now.
     fn now(&self) -> Option<(u64, f64)> {
-        let state = self.state.lock().unwrap();
+        let state = crate::sync::lock(&self.state);
         let (time, at) = state.reading?;
         Some((state.identity?, time + at.elapsed().as_secs_f64()))
     }

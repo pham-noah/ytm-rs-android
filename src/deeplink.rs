@@ -88,12 +88,12 @@ fn received(msg: &str) -> Option<Link> {
 
 /// Queue a link for the UI (e.g. from the launch arguments).
 pub fn push(link: Link) {
-    PENDING.lock().unwrap().push(link);
+    crate::sync::lock(&PENDING).push(link);
 }
 
 /// Links received since the last call, oldest first.
 pub fn take() -> Vec<Link> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+    std::mem::take(&mut *crate::sync::lock(&PENDING))
 }
 
 /// Whether a later launch asked for the window since the last call.
