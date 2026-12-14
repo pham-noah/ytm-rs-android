@@ -466,36 +466,17 @@ type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
+    // Fields are grouped by owner: each block below is only touched by that block's
+    // module. Order inside a block is the declaration order; the initialiser in
+    // `App::new` mirrors it block by block.
+
+    // --- core & playback ---
     backend: Backend,
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
     /// Keeps the computer awake while playing.
     awake: Option<crate::awake::Awake>,
-    discord: Option<crate::discord::Discord>,
-    discord_enabled: bool,
-    /// Last state sent to Discord, to send only real changes.
-    discord_sent: Option<crate::discord::Card>,
-    /// How the card looks: Settings › Connections › Discord.
-    discord_prefs: crate::discord::Prefs,
-    /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
-    /// there's none.
-    artist_pics: HashMap<String, Option<crate::discord::Badge>>,
-    /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
-    remote: crate::remote::Remote,
-    remote_enabled: bool,
-    /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
-    lastfm_user: Option<String>,
-    lastfm_busy: Arc<AtomicBool>,
-    lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// The ListenBrainz account listens go to; the token being typed, a check of it in
-    /// progress and its outcome.
-    listenbrainz_user: Option<String>,
-    listenbrainz_token: String,
-    /// The server typed in Settings; starts as the connected one, so a reconnect keeps it.
-    listenbrainz_server: String,
-    listenbrainz_busy: Arc<AtomicBool>,
-    listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
     /// scrobbled.
     scrobble: Option<(u64, bool)>,
@@ -536,147 +517,10 @@ pub struct App {
     /// The last song link in the search box that was looked up: its song, or why there's none.
     link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
-
-    // navigation
-    page: Page,
-    /// Settings › General › Window › Open on: the page the app starts on.
-    start_page: Page,
-    back: Vec<Page>,
-    forward: Vec<Page>,
-    page_changed: f64,
-    /// Room the page leaves at its top and bottom for glass it scrolls under.
-    page_insets: [f32; 2],
-    /// When a video's picture last went to the background, and the cover to go back to.
-    video_art_at: f64,
-    track_art: Option<crate::art::Art>,
-    /// How far the page is scrolled.
-    page_scrolled: f32,
-    loading: bool,
-    /// The current page's request failed with nothing cached: show a retry, not a skeleton.
-    load_failed: bool,
-    /// It failed because YouTube Music can't be reached: the retry says so, and offers
-    /// Downloads, which play without it.
-    offline: bool,
-    /// The last load number handed out: the page shown's request is `page_load`, the last
-    /// Home request `home_load`, so a failure for a page left meanwhile is told apart.
-    loads: u64,
-    page_load: u64,
-    home_load: u64,
-    /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
-    /// so: `None` until the page has said so a while.
-    online_check: Option<f64>,
-    /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
-    online_wait: f64,
-    search_text: String,
-    /// What was typed, the search terms for it, and the songs, artists and albums it
-    /// most likely means.
-    suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
-    /// The suggestion picked with the arrow keys, which Enter searches (or, past the
-    /// terms, plays or opens).
-    suggest_sel: Option<usize>,
-    /// Bumped when a past search is removed or the account changes: suggestions
-    /// requested before that are dropped when they arrive, rather than bring it back.
-    suggest_round: u64,
-    /// Removals sent and not yet confirmed: the list is asked for again once they're done.
-    forgets_pending: u32,
-    suggest_due: Option<f64>,
-
-    // page data
-    home: Option<HomeState>,
-    home_loading: bool,
-    /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
-    home_mood: bool,
-    explore: Option<Explore>,
-    /// The Moods & genres category last opened.
-    mood: Option<crate::ytm::MoodPage>,
-    search: Option<SearchResults>,
-    /// The search tab picked (YT Music, Library, Uploads) and the search it was picked on:
-    /// another search starts on YT Music.
-    search_scope: (String, Scope),
-    /// Library and Uploads results for the search shown, each loaded when its tab is first picked.
-    scoped: Vec<SearchResults>,
-    /// A search's Show all, and the search it was opened on: its full song or video list,
-    /// loading more as it's scrolled. Back closes it; another search starts without it.
-    search_all: Option<(String, Scope, crate::backend::SearchSection)>,
-    /// Albums and playlists opened lately, so going back to one shows it at once (and
-    /// refreshes it quietly), and their loads under way.
-    lists: Lists,
-    /// Playlists a sort was asked of, until they load in that order (or it fails).
-    sorting: HashMap<String, lists::SortWait>,
-    artist: Option<ArtistPage>,
-    /// Subscribes and unsubscribes: the one under way, and what they settled.
-    subscriptions: actions::Subscriptions,
-    library: Option<Library>,
-    /// When the library was last requested; the sidebar spinner gives up after a while.
-    library_requested: std::time::Instant,
-    history: Option<Vec<Track>>,
-    uploads: Option<Vec<Track>>,
-    /// Library › Downloads, read from the download index when the tab opens.
-    downloads: Option<Vec<Track>>,
-    /// How many of this session's saves `downloads` has (`downloads::saved_since`).
-    downloads_seen: usize,
-    offline_playlists: offline_playlists::Snapshots,
-    offline_playlist_scope: Option<(String, String)>,
-    offline_playlist: Option<String>,
-    offline_play_pending: Option<offline_playlists::PendingPlay>,
-    /// Albums, playlists and selections downloading now.
-    download_runs: Vec<crate::backend::DownloadRun>,
-    /// Songs a playlist kept downloaded couldn't download as it caught up, this session:
-    /// said once, not each time it tries them again.
-    kept_failed: HashSet<String>,
-    /// Whether a collection's songs are all downloaded, by its id, as its page last
-    /// found (with how many songs it had then); cleared when a download finishes.
-    all_downloaded: HashMap<String, (u64, bool)>,
-    /// Files chosen in the upload dialog, handed over from its thread.
-    picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
-    /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
-    /// picker's thread, with the playlist it's for.
-    picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
-    /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
-    settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
-    /// Preferences just imported, saved again over the ones in use as the app restarts.
-    imported: Option<std::collections::BTreeMap<String, String>>,
-    liked: HashSet<String>,
-    /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
-    download_liked: bool,
-    /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
-    /// that join them are downloaded too.
-    kept_downloaded: Vec<String>,
-    /// Kept downloads being checked or waiting for confirmation.
-    kept_pending: HashMap<String, crate::backend::KeptDownload>,
-    /// Songs added while the list's check or confirmation was pending.
-    kept_followup: HashMap<String, Vec<Track>>,
-    /// Playlists just turned on, kept once their first download is checked (and, when
-    /// it's large, confirmed): until then they aren't saved as kept.
-    kept_asking: HashSet<String>,
-    ratings: ratings::Ratings,
-    rating_settings: ratings::Settings,
-    selection: Selection,
-    find: find::ListFind,
-    account_name: Option<String>,
-    account_avatar: Option<String>,
     /// The signed-in account's channels and which one is used, once Settings asked.
     channels: Option<crate::backend::Channels>,
     /// When they were last asked for (`ui.input` time).
     channels_asked: Option<f64>,
-    /// The channel being switched to, named for the toast once it's done.
-    switching_to: Option<String>,
-    /// Last launch's playlists, shown in the sidebar until the library arrives.
-    sidebar_cache: Option<Vec<Card>>,
-    /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
-    pinned: Vec<String>,
-
-    // playback
-    /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
-    resume: resume::Points,
-    /// The song each playlist was played up to, for its Resume.
-    left_lists: resume::Lists,
-    /// The track playing, once it has started, for where it's left to be noted when another starts.
-    left_from: Option<String>,
-    /// The track about to start was picked (clicked, a list played, one jumped to in the
-    /// queue), rather than come to by Next, the queue running on or radio: only then
-    /// does a long one pick up where it was left.
-    picked: bool,
     queue: Queue,
     generation: u64,
     /// Monotonic counter for assigning play and staged-gapless generation numbers without collisions.
@@ -702,12 +546,6 @@ pub struct App {
     /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
     high_quality: bool,
-    backup_stream: bool,
-    /// Settings › Playback › Find speakers on your network, which network speakers need.
-    local_network: bool,
-    backup_prompt: BackupPrompt,
-    reveal_backup_setting: bool,
-    backup_setting_highlight_until: f64,
     /// Play an official music video as its song version when one is found.
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
@@ -719,31 +557,8 @@ pub struct App {
     video_frame: Option<egui::TextureHandle>,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
-    /// The video's picture inside those bars, as a fraction of the frame, widened frame by
-    /// frame, and when it was last looked at.
-    video_content: Option<egui::Rect>,
-    video_content_at: f64,
     /// The glow around a video, from its colours.
     ambient_light: bool,
-    glow: Option<nowplaying::Glow>,
-    /// Animated covers in Now playing, where Apple Music has one for the song.
-    animated_covers: bool,
-    /// The song's animated cover: looked up, then playing.
-    cover_clip: Option<nowplaying::CoverClip>,
-    /// The colours of the animated cover's first frame (and its song's): the accent and
-    /// background while it's on screen.
-    clip_art: Option<(String, crate::art::Art)>,
-    hide_search_videos: bool,
-    /// Leave explicit songs out of lists and the queue.
-    hide_explicit: bool,
-    /// Podcast shows and episodes on Home, in search and in the library.
-    show_podcasts: bool,
-    /// Now playing's Comments panel. Off by default.
-    show_comments: bool,
-    /// With them, ask YouTube for its Restricted Mode too.
-    restricted_mode: bool,
-    /// Settings › Song info: the language and country titles and names come in.
-    locale: crate::locale::Locale,
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
@@ -753,14 +568,6 @@ pub struct App {
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
-    /// Where the music plays ("Play on"), and its name, for when it's not there; and the
-    /// sound cards last listed there.
-    destination: crate::destination::Destination,
-    destination_name: String,
-    output_devices: Vec<crate::audio::OutputDevice>,
-    /// The language picked in Settings (`None`: the system's), saved; this run shows
-    /// [`crate::i18n::current`] until the next start.
-    language: Option<String>,
     /// The radio asked for and not answered yet, by its ask (`Req::Radio`). An answer for
     /// any other is for a queue since replaced.
     radio_pending: Option<u64>,
@@ -776,8 +583,6 @@ pub struct App {
     unplayed_only: bool,
     /// Share puts youtube.com links in instead of music.youtube.com's (Settings › General).
     youtube_links: bool,
-    /// Home sections hidden by their ⋮ menu, by title, in the order hidden.
-    hidden_home: Vec<String>,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
@@ -786,53 +591,6 @@ pub struct App {
     seek_wheel: seek_wheel::SeekWheel,
     /// The mouse wheel over a cover, which sets the volume.
     volume_wheel: volume_wheel::VolumeWheel,
-
-    // visuals
-    art_key: Option<String>,
-    /// `art_key`'s song got no cover: asked again next time, in case it was the network.
-    art_uncovered: bool,
-    art_changed: f64,
-    art_brightness: f32,
-    accent: Color32,
-    /// Selected theme (see `preset.rs`).
-    theme_id: String,
-    /// Preset whose chrome (glass, corner radius) is installed in the egui style.
-    chrome_applied: Option<String>,
-    /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
-    appearance: theme::Appearance,
-    /// The theme's accent colour, the system's or the listener's own.
-    accent_source: AccentSource,
-    /// The play button and volume slider in the accent colour, like the progress line.
-    accent_controls: bool,
-    anim_bg: bool,
-    /// The animated background's speed and brightness, as multiples of the theme's.
-    bg_speed: f32,
-    bg_brightness: f32,
-    /// How fast the interface animates, as a multiple of the theme's.
-    anim_speed: f32,
-    /// One colour behind the pages and Now playing, instead of the album art or gradient.
-    flat_bg: bool,
-    /// The colour, once picked. None uses the theme's own flat colour.
-    flat_color: Option<egui::Color32>,
-    /// Panels frost what's behind them, in themes that have them do so.
-    glass_on: bool,
-    /// The app's own title bar: the window buttons square along the top right, not in a notch.
-    classic_titlebar: bool,
-    reactive_bg: bool,
-    /// Bars along the bottom of now playing that move with the music (off unless switched on).
-    visualizer: bool,
-    /// Bright album art is darkened behind now playing and the pages, for the text over it.
-    dim_bright: bool,
-    /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
-    smooth_scroll: bool,
-    /// Whether a page pulls past its ends and springs back on macOS (Settings › Appearance).
-    rubber_band: bool,
-    /// The progress line's knob shown all the time, not only on hover.
-    seek_knob_always: bool,
-    /// Center the search box in the top bar when there is room.
-    centered_search_bar: bool,
-    /// The time left in place of the song's length beside a running time (click the time).
-    time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
     /// Play consecutive songs without a pause between them (Settings › Playback).
@@ -872,17 +630,142 @@ pub struct App {
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
-    /// The system-wide media shortcuts.
-    #[cfg(not(target_os = "android"))]
-    hotkeys: hotkeys::State,
-    #[cfg(target_os = "android")]
-    hotkeys: crate::hotkeys::State,
-    /// Background animation clock: advances only while music plays, so pausing
-    /// freezes the motion instead of jumping when resumed.
-    bg_time: f64,
-    /// Clock of a theme's turning or pulsing cover, at Background speed.
-    layer_time: f64,
-    last_frame: f64,
+    queue_open: bool,
+    /// The side Up next's width, as its left edge was last dragged to.
+    queue_w: f32,
+    /// Where the queue floats over the page in a narrow window, as last drawn.
+    queue_float: Option<egui::Rect>,
+    /// The media controls' cover as a local file (video id, `file://` path), fetched
+    /// through the proxy: Windows would otherwise download the URL itself, directly.
+    media_cover: Arc<std::sync::Mutex<Option<(String, String)>>>,
+
+    // --- navigation & loading ---
+    page: Page,
+    /// Settings › General › Window › Open on: the page the app starts on.
+    start_page: Page,
+    back: Vec<Page>,
+    forward: Vec<Page>,
+    page_changed: f64,
+    /// Room the page leaves at its top and bottom for glass it scrolls under.
+    page_insets: [f32; 2],
+    /// How far the page is scrolled.
+    page_scrolled: f32,
+    loading: bool,
+    /// The current page's request failed with nothing cached: show a retry, not a skeleton.
+    load_failed: bool,
+    /// It failed because YouTube Music can't be reached: the retry says so, and offers
+    /// Downloads, which play without it.
+    offline: bool,
+    /// The last load number handed out: the page shown's request is `page_load`, the last
+    /// Home request `home_load`, so a failure for a page left meanwhile is told apart.
+    loads: u64,
+    page_load: u64,
+    home_load: u64,
+    /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
+    /// so: `None` until the page has said so a while.
+    online_check: Option<f64>,
+    /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
+    online_wait: f64,
+
+    // --- home & explore ---
+    home: Option<HomeState>,
+    home_loading: bool,
+    /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
+    home_mood: bool,
+    explore: Option<Explore>,
+    /// The Moods & genres category last opened.
+    mood: Option<crate::ytm::MoodPage>,
+    /// Library and Uploads results for the search shown, each loaded when its tab is first picked.
+    scoped: Vec<SearchResults>,
+    artist: Option<ArtistPage>,
+    /// Subscribes and unsubscribes: the one under way, and what they settled.
+    subscriptions: actions::Subscriptions,
+    /// Last launch's playlists, shown in the sidebar until the library arrives.
+    sidebar_cache: Option<Vec<Card>>,
+    /// Home sections hidden by their ⋮ menu, by title, in the order hidden.
+    hidden_home: Vec<String>,
+    /// The sidebar is a narrow icon rail.
+    sidebar_collapsed: bool,
+
+    // --- library & offline ---
+    /// Albums and playlists opened lately, so going back to one shows it at once (and
+    /// refreshes it quietly), and their loads under way.
+    lists: Lists,
+    /// Playlists a sort was asked of, until they load in that order (or it fails).
+    sorting: HashMap<String, lists::SortWait>,
+    library: Option<Library>,
+    /// When the library was last requested; the sidebar spinner gives up after a while.
+    library_requested: std::time::Instant,
+    history: Option<Vec<Track>>,
+    uploads: Option<Vec<Track>>,
+    /// Library › Downloads, read from the download index when the tab opens.
+    downloads: Option<Vec<Track>>,
+    /// How many of this session's saves `downloads` has (`downloads::saved_since`).
+    downloads_seen: usize,
+    offline_playlists: offline_playlists::Snapshots,
+    offline_playlist_scope: Option<(String, String)>,
+    offline_playlist: Option<String>,
+    offline_play_pending: Option<offline_playlists::PendingPlay>,
+    /// Albums, playlists and selections downloading now.
+    download_runs: Vec<crate::backend::DownloadRun>,
+    /// Songs a playlist kept downloaded couldn't download as it caught up, this session:
+    /// said once, not each time it tries them again.
+    kept_failed: HashSet<String>,
+    /// Whether a collection's songs are all downloaded, by its id, as its page last
+    /// found (with how many songs it had then); cleared when a download finishes.
+    all_downloaded: HashMap<String, (u64, bool)>,
+    /// Files chosen in the upload dialog, handed over from its thread.
+    picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
+    /// Preferences just imported, saved again over the ones in use as the app restarts.
+    imported: Option<std::collections::BTreeMap<String, String>>,
+    liked: HashSet<String>,
+    /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
+    download_liked: bool,
+    /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
+    /// that join them are downloaded too.
+    kept_downloaded: Vec<String>,
+    /// Kept downloads being checked or waiting for confirmation.
+    kept_pending: HashMap<String, crate::backend::KeptDownload>,
+    /// Songs added while the list's check or confirmation was pending.
+    kept_followup: HashMap<String, Vec<Track>>,
+    /// Playlists just turned on, kept once their first download is checked (and, when
+    /// it's large, confirmed): until then they aren't saved as kept.
+    kept_asking: HashSet<String>,
+    ratings: ratings::Ratings,
+    selection: Selection,
+    /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
+    resume: resume::Points,
+    /// The song each playlist was played up to, for its Resume.
+    left_lists: resume::Lists,
+    /// The track playing, once it has started, for where it's left to be noted when another starts.
+    left_from: Option<String>,
+    download_confirmations: dialogs::DownloadConfirmations,
+
+    // --- search & find ---
+    search_text: String,
+    /// What was typed, the search terms for it, and the songs, artists and albums it
+    /// most likely means.
+    suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
+    /// The suggestion picked with the arrow keys, which Enter searches (or, past the
+    /// terms, plays or opens).
+    suggest_sel: Option<usize>,
+    /// Bumped when a past search is removed or the account changes: suggestions
+    /// requested before that are dropped when they arrive, rather than bring it back.
+    suggest_round: u64,
+    /// Removals sent and not yet confirmed: the list is asked for again once they're done.
+    forgets_pending: u32,
+    suggest_due: Option<f64>,
+    search: Option<SearchResults>,
+    /// The search tab picked (YT Music, Library, Uploads) and the search it was picked on:
+    /// another search starts on YT Music.
+    search_scope: (String, Scope),
+    /// A search's Show all, and the search it was opened on: its full song or video list,
+    /// loading more as it's scrolled. Back closes it; another search starts without it.
+    search_all: Option<(String, Scope, crate::backend::SearchSection)>,
+    find: find::ListFind,
+    hide_search_videos: bool,
+    /// Center the search box in the top bar when there is room.
+    centered_search_bar: bool,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
     /// Give the search box its focus back (removing a past search takes it away).
@@ -894,38 +777,9 @@ pub struct App {
     search_menu: bool,
     /// The past search being removed (its token) and when: it folds away first.
     forgetting: Option<(String, f64)>,
-    /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
-    wheel: wheel::Glide,
-    /// Middle-click autoscroll (#478).
-    autoscroll: autoscroll::Autoscroll,
-
-    // now playing
-    np_open: bool,
-    /// The song the page last had. A queue jump or a replayed file leaves no current song
-    /// for a frame or two, and the page keeps this rather than blanking.
-    np_last: Option<crate::model::Track>,
-    np_tab: NpTab,
-    related: related::State,
-    queue_open: bool,
-    /// The side Up next's width, as its left edge was last dragged to.
-    queue_w: f32,
-    /// Where the queue floats over the page in a narrow window, as last drawn.
-    queue_float: Option<egui::Rect>,
-    /// A song row being dragged.
-    row_drag: Option<row_drag::RowDrag>,
-    /// Settings: open (a sheet over the page), the category on show, and what its search
-    /// box is looking for.
-    settings_open: bool,
-    settings_tab: pages::SettingsTab,
-    settings_query: String,
-    /// In a narrow window, a category rather than the list of them.
-    settings_page: bool,
     palette: palette::Palette,
-    fullscreen: bool,
-    /// Full screen is the video alone, its controls showing while the pointer moves.
-    video_full: bool,
-    /// The mini player: the window shrunk to a strip.
-    mini: mini::Mini,
+
+    // --- lyrics ---
     /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
     /// Whether the current song's lyrics were manually chosen or imported by the user.
@@ -949,16 +803,38 @@ pub struct App {
     quick_lyric_scroll: bool,
     /// Synced lyrics animate at the screen's refresh rate rather than 60 fps.
     lyrics_full_rate: bool,
-    /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
-    full_rate_frame: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
-    /// Rotation of a "record" cover (radians); advances only while playing.
-    record_angle: f64,
 
-    // account / misc
-    logged_in: bool,
+    // --- integrations ---
+    discord: Option<crate::discord::Discord>,
+    discord_enabled: bool,
+    /// Last state sent to Discord, to send only real changes.
+    discord_sent: Option<crate::discord::Card>,
+    /// How the card looks: Settings › Connections › Discord.
+    discord_prefs: crate::discord::Prefs,
+    /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
+    /// there's none.
+    artist_pics: HashMap<String, Option<crate::discord::Badge>>,
+    /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
+    remote: crate::remote::Remote,
+    remote_enabled: bool,
+    /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
+    lastfm_user: Option<String>,
+    lastfm_busy: Arc<AtomicBool>,
+    lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    /// The ListenBrainz account listens go to; the token being typed, a check of it in
+    /// progress and its outcome.
+    listenbrainz_user: Option<String>,
+    listenbrainz_token: String,
+    /// The server typed in Settings; starts as the connected one, so a reconnect keeps it.
+    listenbrainz_server: String,
+    listenbrainz_busy: Arc<AtomicBool>,
+    listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    account_name: Option<String>,
+    account_avatar: Option<String>,
+    related: related::State,
     /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
@@ -969,14 +845,153 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
+
+    // --- settings (persisted & appearance) ---
+    /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
+    settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
+    rating_settings: ratings::Settings,
+    backup_stream: bool,
+    /// Settings › Playback › Find speakers on your network, which network speakers need.
+    local_network: bool,
+    backup_prompt: BackupPrompt,
+    reveal_backup_setting: bool,
+    backup_setting_highlight_until: f64,
+    /// Animated covers in Now playing, where Apple Music has one for the song.
+    animated_covers: bool,
+    /// Leave explicit songs out of lists and the queue.
+    hide_explicit: bool,
+    /// Podcast shows and episodes on Home, in search and in the library.
+    show_podcasts: bool,
+    /// Now playing's Comments panel. Off by default.
+    show_comments: bool,
+    /// With them, ask YouTube for its Restricted Mode too.
+    restricted_mode: bool,
+    /// Settings › Song info: the language and country titles and names come in.
+    locale: crate::locale::Locale,
+    /// The language picked in Settings (`None`: the system's), saved; this run shows
+    /// [`crate::i18n::current`] until the next start.
+    language: Option<String>,
+    accent: Color32,
+    /// Selected theme (see `preset.rs`).
+    theme_id: String,
+    /// Preset whose chrome (glass, corner radius) is installed in the egui style.
+    chrome_applied: Option<String>,
+    /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
+    appearance: theme::Appearance,
+    /// The theme's accent colour, the system's or the listener's own.
+    accent_source: AccentSource,
+    /// The play button and volume slider in the accent colour, like the progress line.
+    accent_controls: bool,
+    /// How fast the interface animates, as a multiple of the theme's.
+    anim_speed: f32,
+    /// The colour, once picked. None uses the theme's own flat colour.
+    flat_color: Option<egui::Color32>,
+    /// Panels frost what's behind them, in themes that have them do so.
+    glass_on: bool,
+    /// The app's own title bar: the window buttons square along the top right, not in a notch.
+    classic_titlebar: bool,
+    /// Bars along the bottom of now playing that move with the music (off unless switched on).
+    visualizer: bool,
+    /// Bright album art is darkened behind now playing and the pages, for the text over it.
+    dim_bright: bool,
+    /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
+    smooth_scroll: bool,
+    /// Whether a page pulls past its ends and springs back on macOS (Settings › Appearance).
+    rubber_band: bool,
+    /// The progress line's knob shown all the time, not only on hover.
+    seek_knob_always: bool,
+    /// The time left in place of the song's length beside a running time (click the time).
+    time_left: bool,
+    /// Settings: open (a sheet over the page), the category on show, and what its search
+    /// box is looking for.
+    settings_open: bool,
+    settings_tab: pages::SettingsTab,
+    settings_query: String,
+    /// In a narrow window, a category rather than the list of them.
+    settings_page: bool,
+
+    // --- now playing & video ---
+    /// When a video's picture last went to the background, and the cover to go back to.
+    video_art_at: f64,
+    track_art: Option<crate::art::Art>,
+    /// The video's picture inside those bars, as a fraction of the frame, widened frame by
+    /// frame, and when it was last looked at.
+    video_content: Option<egui::Rect>,
+    video_content_at: f64,
+    glow: Option<nowplaying::Glow>,
+    /// The song's animated cover: looked up, then playing.
+    cover_clip: Option<nowplaying::CoverClip>,
+    /// The colours of the animated cover's first frame (and its song's): the accent and
+    /// background while it's on screen.
+    clip_art: Option<(String, crate::art::Art)>,
+    art_key: Option<String>,
+    /// `art_key`'s song got no cover: asked again next time, in case it was the network.
+    art_uncovered: bool,
+    art_changed: f64,
+    art_brightness: f32,
+    np_open: bool,
+    /// The song the page last had. A queue jump or a replayed file leaves no current song
+    /// for a frame or two, and the page keeps this rather than blanking.
+    np_last: Option<crate::model::Track>,
+    np_tab: NpTab,
+    fullscreen: bool,
+    /// Full screen is the video alone, its controls showing while the pointer moves.
+    video_full: bool,
+    /// The mini player: the window shrunk to a strip.
+    mini: mini::Mini,
+    /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
+    full_rate_frame: bool,
+    /// Rotation of a "record" cover (radians); advances only while playing.
+    record_angle: f64,
+
+    // --- shell, windows & misc ---
+    /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
+    /// picker's thread, with the playlist it's for.
+    picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
+    /// The channel being switched to, named for the toast once it's done.
+    switching_to: Option<String>,
+    /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
+    pinned: Vec<String>,
+    /// The track about to start was picked (clicked, a list played, one jumped to in the
+    /// queue), rather than come to by Next, the queue running on or radio: only then
+    /// does a long one pick up where it was left.
+    picked: bool,
+    /// Where the music plays ("Play on"), and its name, for when it's not there; and the
+    /// sound cards last listed there.
+    destination: crate::destination::Destination,
+    destination_name: String,
+    output_devices: Vec<crate::audio::OutputDevice>,
+    anim_bg: bool,
+    /// The animated background's speed and brightness, as multiples of the theme's.
+    bg_speed: f32,
+    bg_brightness: f32,
+    /// One colour behind the pages and Now playing, instead of the album art or gradient.
+    flat_bg: bool,
+    reactive_bg: bool,
+    /// The system-wide media shortcuts.
+    #[cfg(not(target_os = "android"))]
+    hotkeys: hotkeys::State,
+    #[cfg(target_os = "android")]
+    hotkeys: crate::hotkeys::State,
+    /// Background animation clock: advances only while music plays, so pausing
+    /// freezes the motion instead of jumping when resumed.
+    bg_time: f64,
+    /// Clock of a theme's turning or pulsing cover, at Background speed.
+    layer_time: f64,
+    last_frame: f64,
+    /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
+    wheel: wheel::Glide,
+    /// Middle-click autoscroll (#478).
+    autoscroll: autoscroll::Autoscroll,
+    /// A song row being dragged.
+    row_drag: Option<row_drag::RowDrag>,
+    logged_in: bool,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
     undo: Option<undo::Undo>,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
-
-    // updates
     updater: Option<crate::update::Updater>,
     /// The cache Settings › Storage measures and clears.
     storage: crate::cache::Storage,
@@ -1004,11 +1019,6 @@ pub struct App {
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
-    /// The media controls' cover as a local file (video id, `file://` path), fetched
-    /// through the proxy: Windows would otherwise download the URL itself, directly.
-    media_cover: Arc<std::sync::Mutex<Option<(String, String)>>>,
-
-    // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
     /// Switch to the mini player when the window loses focus (Settings › Mini).
@@ -1066,11 +1076,8 @@ pub struct App {
     window_hidden: bool,
     /// eframe's saved window geometry ("window") from the last time it was visible.
     good_window: Option<String>,
-    /// The sidebar is a narrow icon rail.
-    sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
-    download_confirmations: dialogs::DownloadConfirmations,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
