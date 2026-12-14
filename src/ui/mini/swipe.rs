@@ -103,18 +103,11 @@ impl Swipe {
 }
 
 /// The range of window origins between the four snap positions, in viewport points.
+/// Used by the snap (via `corner`); `pill_alignment` was its only other caller.
 fn corner_origins(area: Rect, size: Vec2, margin: f32) -> Rect {
     let space = (area.size() - size).max(Vec2::ZERO);
     let inset = Vec2::splat(margin).min(space / 2.0);
     Rect::from_min_max(area.min + inset, area.min + (space - inset))
-}
-
-pub(super) fn pill_alignment(ctx: &egui::Context, frame: &eframe::Frame) -> f32 {
-    let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return 1.0 };
-    let Some(area) = work_area(ctx, frame) else { return 1.0 };
-    let origins = corner_origins(area, outer.size(), super::MARGIN / ctx.zoom_factor());
-    // Follow the window between edges so a collapsed pill also slides smoothly across.
-    egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
 }
 
 /// A nearly straight swipe keeps the nearer edge on the other axis. A diagonal

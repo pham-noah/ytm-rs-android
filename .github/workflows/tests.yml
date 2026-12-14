@@ -3,11 +3,13 @@ name: Tests
 # Runs the tests and clippy on every pull request and on main, on Windows and Linux.
 # (macOS runs the tests in the release job, before a release is published.)
 # Not for changes only to the README and its screenshots, which the code doesn't use.
+# The `android` branch is the fork's shipping branch: without it here its pushes ran
+# no tests and no clippy at all (only the macOS leg of the release build tested).
 on:
   pull_request:
     paths-ignore: [README.md, docs/readme/**]
   push:
-    branches: [main]
+    branches: [main, android]
     paths-ignore: [README.md, docs/readme/**]
   workflow_dispatch:
 

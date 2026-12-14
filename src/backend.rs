@@ -1164,7 +1164,7 @@ struct Saving(Arc<std::sync::Mutex<DownloadQueue>>, String);
 
 impl Drop for Saving {
     fn drop(&mut self) {
-        self.0.lock().unwrap().saving.remove(&self.1);
+        crate::sync::lock(&self.0).saving.remove(&self.1);
     }
 }
 
@@ -2353,7 +2353,7 @@ impl Backend {
         let moot = || {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
                 || LATEST.load(Ordering::Relaxed) != ticket
-                || self.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video_id)
+                || crate::sync::lock(&self.prefetched).as_ref().is_some_and(|(id, _)| *id == video_id)
         };
         if moot() {
             return Ok(());
@@ -2361,7 +2361,7 @@ impl Backend {
         // The URL is looked up meanwhile, but the playing song finishes downloading
         // first: it gets the whole bandwidth.
         let backup_stream = self.backup_stream.load(Ordering::Relaxed);
-        let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
+        let playing = crate::sync::lock(&self.current).as_ref().map(|(_, s)| s.clone());
         let (found, ()) = tokio::join!(self.find_stream(&video_id), async {
             if let Some(s) = playing {
                 s.finished().await;
@@ -2370,7 +2370,7 @@ impl Backend {
         if moot() {
             return Ok(());
         }
-        let mut prefetched = self.prefetched.lock().unwrap();
+        let mut prefetched = crate::sync::lock(&self.prefetched);
         if self.backup_stream.load(Ordering::Relaxed) != backup_stream {
             return Ok(());
         }
@@ -2520,7 +2520,7 @@ impl Backend {
     /// counts too: starting a song clears it, and a restored session sets it.
     async fn stream_duration(&self, video_id: &str) -> Option<u32> {
         for _ in 0..150 {
-            let ms = self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.duration_ms);
+            let ms = crate::sync::lock(&self.current).as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.duration_ms);
             let ms = ms.filter(|ms| *ms > 0).or_else(|| self.audio.status.duration().map(|d| d.as_millis() as u64));
             if let Some(ms) = ms.filter(|ms| *ms > 0) {
                 return Some((ms / 1000) as u32);
@@ -2577,17 +2577,17 @@ impl Backend {
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
         // Skipped to while lined up for gapless (its prefetch went into that): play from it.
-        let staged = self.staged.lock().unwrap().take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
+        let staged = crate::sync::lock(&self.staged).take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
         self.clear_staged();
-        let prefetched = self.prefetched.lock().unwrap().take();
-        let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s);
+        let prefetched = crate::sync::lock(&self.prefetched).take();
+        let replay = crate::sync::lock(&self.current).take().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s);
         let ready = match prefetched {
             // Not one whose download failed (refused, say): that opens afresh.
             // Nor a file stream fetched before file streams turned out to be cut off.
             Some((id, s)) if id == video_id && self.stream_usable(&s) => Some(s),
             // Replaying the current song keeps the next one's prefetch.
             other if replay.is_some() => {
-                *self.prefetched.lock().unwrap() = other;
+                *crate::sync::lock(&self.prefetched) = other;
                 replay
             }
             // Playback went elsewhere: that prefetch is moot.
@@ -2658,7 +2658,7 @@ impl Backend {
             }
         }
         let video_id = video_id.as_str();
-        *self.current.lock().unwrap() = Some((video_id.to_owned(), shared.clone()));
+        *crate::sync::lock(&self.current) = Some((video_id.to_owned(), shared.clone()));
         log::debug!("play {video_id} (gen {generation}): stream open in {:?}", t0.elapsed());
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
             shared.cancel();
@@ -2724,7 +2724,7 @@ impl Backend {
     }
 
     fn cancel_if_not_current(&self, s: &Arc<Shared>) {
-        if self.current.lock().unwrap().as_ref().is_none_or(|(_, c)| !Arc::ptr_eq(c, s)) {
+        if crate::sync::lock(&self.current).as_ref().is_none_or(|(_, c)| !Arc::ptr_eq(c, s)) {
             s.cancel();
         }
     }
@@ -2745,12 +2745,12 @@ impl Backend {
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
         let buffered = {
-            let mut slot = self.prefetched.lock().unwrap();
+            let mut slot = crate::sync::lock(&self.prefetched);
             slot.as_ref().is_some_and(|(id, s)| *id == video_id && self.stream_usable(s)).then(|| slot.take().unwrap().1)
         }
-        .or_else(|| self.current.lock().unwrap().as_ref().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s.clone()))
+        .or_else(|| crate::sync::lock(&self.current).as_ref().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s.clone()))
         // Staged before a pause or seek near the end let it go: the same stream again.
-        .or_else(|| self.staged.lock().unwrap().as_ref().filter(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s.clone()));
+        .or_else(|| crate::sync::lock(&self.staged).as_ref().filter(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s.clone()));
         let shared = match buffered {
             Some(s) => s,
             None => match self.open_stream(&video_id, false).await {
@@ -2771,7 +2771,7 @@ impl Backend {
             let _ = self.tx.send(Resp::StagedSong { generation, listed: listed.to_owned(), song });
             (self.wake)();
         }
-        if let Some((_, _, old)) = self.staged.lock().unwrap().replace((generation, video_id, shared.clone()))
+        if let Some((_, _, old)) = crate::sync::lock(&self.staged).replace((generation, video_id, shared.clone()))
             && !Arc::ptr_eq(&old, &shared)
         {
             self.cancel_if_not_current(&old);
@@ -2783,7 +2783,7 @@ impl Backend {
                     && this.audio.status.staged_gen.load(Ordering::Acquire) == generation
             };
             let drop_if_stale = || {
-                let mut slot = this.staged.lock().unwrap();
+                let mut slot = crate::sync::lock(&this.staged);
                 if slot.as_ref().is_some_and(|(g, _, _)| *g == generation) {
                     slot.take();
                 }
@@ -2818,14 +2818,14 @@ impl Backend {
 
     fn gapless_started(&self, video_id: String, generation: u64) {
         let promoted = {
-            let mut slot = self.staged.lock().unwrap();
+            let mut slot = crate::sync::lock(&self.staged);
             slot.as_ref().is_some_and(|(g, _, _)| *g == generation).then(|| {
                 let (_, id, s) = slot.take().unwrap();
                 (id, s)
             })
         };
         if let Some(cur) = promoted {
-            *self.current.lock().unwrap() = Some(cur);
+            *crate::sync::lock(&self.current) = Some(cur);
         }
         if self.is_logged_in() && reports_plays() {
             self.spawn_report_play(video_id, generation);
@@ -2833,7 +2833,7 @@ impl Backend {
     }
 
     fn clear_staged(&self) {
-        if let Some((_, _, old)) = self.staged.lock().unwrap().take() {
+        if let Some((_, _, old)) = crate::sync::lock(&self.staged).take() {
             self.cancel_if_not_current(&old);
         }
     }
@@ -2943,7 +2943,7 @@ impl Backend {
             return Ok(None);
         }
         let cell = {
-            let mut songs = self.songs.lock().unwrap();
+            let mut songs = crate::sync::lock(&self.songs);
             let key = format!("{listed} {premium} {clean}");
             match songs.get(&key) {
                 Some(cell) => cell.clone(),
@@ -3104,7 +3104,7 @@ impl Backend {
     async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<(PathBuf, bool)> {
         // One save of a song at a time: one on its way already, this waits and takes its file.
         let _saving = loop {
-            if self.batch.lock().unwrap().saving.insert(t.id.clone()) {
+            if crate::sync::lock(&self.batch).saving.insert(t.id.clone()) {
                 break Saving(self.batch.clone(), t.id.clone());
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -3115,7 +3115,7 @@ impl Backend {
         let opus = crate::downloads::format() == crate::downloads::FileFormat::Opus;
         let ahead: Option<stream::Ahead> = behind_player.then(|| {
             let current = self.current.clone();
-            Arc::new(move || current.lock().unwrap().as_ref().map(|(_, s)| s.clone())) as stream::Ahead
+            Arc::new(move || crate::sync::lock(&current).as_ref().map(|(_, s)| s.clone())) as stream::Ahead
         });
         let mut tries = 0;
         let shared = loop {
@@ -3186,7 +3186,7 @@ impl Backend {
         });
         let kept_as = kept.as_ref().map(|k| self.kept_as(&k.id));
         let theirs = {
-            let mut q = self.batch.lock().unwrap();
+            let mut q = crate::sync::lock(&self.batch);
             if kept.as_ref().is_some_and(KeptDownload::cancelled) {
                 return Ok(None);
             }
@@ -3223,7 +3223,7 @@ impl Backend {
     async fn download_worker(&self) {
         loop {
             let next = {
-                let mut q = self.batch.lock().unwrap();
+                let mut q = crate::sync::lock(&self.batch);
                 q.next().map(|t| {
                     let folder = q.folder_for(&t.id);
                     (t, folder)
@@ -3241,7 +3241,7 @@ impl Backend {
             // theirs. With the queue held, so a download of theirs can't land between.
             let this = self.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let mut q = this.batch.lock().unwrap();
+                let mut q = crate::sync::lock(&this.batch);
                 let kept_only = q.kept_only(&t.id);
                 q.finish(&t, &result.as_ref().map(Option::is_some));
                 let _ = this.tx.send(q.snapshot());
@@ -3291,7 +3291,7 @@ impl Backend {
     async fn claim_downloads(&self, ids: Vec<String>) -> anyhow::Result<()> {
         let batch = self.batch.clone();
         tokio::task::spawn_blocking(move || {
-            let mut q = batch.lock().unwrap();
+            let mut q = crate::sync::lock(&batch);
             q.claim(&ids);
             crate::downloads::clear_kept(&ids);
         })
@@ -3312,7 +3312,7 @@ impl Backend {
     /// wants them too), and the ones downloading now finish.
     pub fn cancel_downloads(&self, key: &str) {
         {
-            let mut q = self.batch.lock().unwrap();
+            let mut q = crate::sync::lock(&self.batch);
             if !q.cancel(key) {
                 return;
             }
@@ -3658,7 +3658,7 @@ impl Backend {
     }
 
     pub fn set_backup_stream(&self, on: bool) {
-        let mut prefetched = self.prefetched.lock().unwrap();
+        let mut prefetched = crate::sync::lock(&self.prefetched);
         if self.backup_stream.swap(on, Ordering::Relaxed) != on {
             if let Some((_, stream)) = prefetched.take() {
                 stream.cancel();
@@ -3791,14 +3791,14 @@ struct Refusals(std::sync::Mutex<Vec<(String, Source, std::time::Instant)>>);
 
 impl Refusals {
     fn add(&self, video_id: &str, source: Source, now: std::time::Instant) {
-        let mut list = self.0.lock().unwrap();
+        let mut list = crate::sync::lock(&self.0);
         list.retain(|(_, _, at)| now.duration_since(*at) < REFUSAL_KEPT);
         list.push((video_id.to_owned(), Self::player(source), now));
     }
 
     fn has(&self, video_id: &str, source: Source, now: std::time::Instant) -> bool {
         let source = Self::player(source);
-        self.0.lock().unwrap().iter().any(|(id, s, at)| id == video_id && *s == source && now.duration_since(*at) < REFUSAL_KEPT)
+        crate::sync::lock(&self.0).iter().any(|(id, s, at)| id == video_id && *s == source && now.duration_since(*at) < REFUSAL_KEPT)
     }
 
     /// yt-dlp is one player, bot check or not.
@@ -4433,7 +4433,7 @@ mod resolve_tests {
         assert!(!r.has("a", Source::YtDlp, later));
         // Old ones are let go of as new ones come.
         r.add("c", Source::VisionOs, later);
-        assert_eq!(r.0.lock().unwrap().len(), 1);
+        assert_eq!(crate::sync::lock(&r.0).len(), 1);
     }
 
     /// Read-only, signed in to an account with a podcast added by RSS (NPR's Planet

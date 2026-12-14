@@ -29,6 +29,7 @@ mod model;
 mod opus;
 mod preset;
 mod stream;
+mod sync;
 mod theme;
 mod ui;
 mod vault;

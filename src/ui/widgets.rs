@@ -2464,7 +2464,7 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
 /// (sets `hide`). Home passes one for each of its shelves.
 pub fn shelf_header_hide(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
     let mut res = (false, false);
-    let mut clicked = false;
+    let clicked = false;
     let look = &crate::preset::active().app;
     // A phone on its side: the heading and its strapline are the only thing between the top
     // bar and the first card, so they give up most of what they take upright.
@@ -2483,7 +2483,7 @@ pub fn shelf_header_hide(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon
         // button, plus the hide menu's where there is one.
         let buttons = 2 * usize::from(arrows.is_some() && !super::mobile::phone(ui.ctx())) + usize::from(hide.is_some());
-        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        let room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap.filter(|_| !tight) {

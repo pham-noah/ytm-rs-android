@@ -1315,7 +1315,7 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, lyrics_search_stays, read_import_file};
+    use super::{DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, lyrics_search_stays, read_import_file};
 
     /// Another song playing closes the lyrics search, even when its body (drawn or not)
     /// has nothing to say.
@@ -1325,10 +1325,6 @@ mod tests {
         assert!(!lyrics_search_stays(true, false, false));
         assert!(!lyrics_search_stays(false, true, false));
         assert!(!lyrics_search_stays(false, false, true));
-    }
-
-    fn songs(ids: &[&str]) -> Vec<Track> {
-        ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
     }
 
 

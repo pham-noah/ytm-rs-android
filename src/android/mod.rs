@@ -38,6 +38,8 @@ pub fn data_dir() -> PathBuf {
     DATA_DIR.get().cloned().expect("data dir is set in android_main")
 }
 
+pub(crate) use crate::sync::lock;
+
 fn vm() -> Option<JavaVM> {
     let ctx = ndk_context::android_context();
     // SAFETY: the pointer is the process's JavaVM, valid for its whole life.
@@ -223,7 +225,7 @@ struct Shell {
 
 impl eframe::App for Shell {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        self.app.lock().unwrap().clear_color(visuals)
+        lock(&self.app).clear_color(visuals)
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -234,15 +236,15 @@ impl eframe::App for Shell {
         if !background::visible() {
             return;
         }
-        *self.clock.lock().unwrap() = (ctx.input(|i| i.time), Instant::now());
-        self.app.lock().unwrap().logic(ctx, frame);
+        *lock(&self.clock) = (ctx.input(|i| i.time), Instant::now());
+        lock(&self.app).logic(ctx, frame);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if !background::visible() {
             return;
         }
-        self.app.lock().unwrap().ui(ui, frame);
+        lock(&self.app).ui(ui, frame);
         // egui asks for text input while a text field has focus.
         text::follow_focus(ui.ctx().output(|o| o.ime.is_some()));
         // egui-winit has no clipboard on Android: copy through the system's.
@@ -280,16 +282,16 @@ impl eframe::App for Shell {
         // and every row of it costs that width in memory twice (a copy in RAM, one on the
         // GPU). Narrower, it grows a few rows taller instead.
         raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(4096).min(4096));
-        self.app.lock().unwrap().raw_input_hook(ctx, raw);
+        lock(&self.app).raw_input_hook(ctx, raw);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.app.lock().unwrap().save(storage);
+        lock(&self.app).save(storage);
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         stop_audio();
-        self.app.lock().unwrap().on_exit(gl);
+        lock(&self.app).on_exit(gl);
     }
 }
 
@@ -298,7 +300,7 @@ impl eframe::App for Shell {
 pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onBack(_env: JNIEnv, _class: JClass) -> jni::sys::jboolean {
     let Some(app) = APP.get() else { return 0 };
     let handled = match CTX.get() {
-        Some(c) => app.lock().unwrap().phone_back(c),
+        Some(c) => lock(app).phone_back(c),
         None => false,
     };
     if let Some(c) = CTX.get() {
@@ -373,7 +375,7 @@ static UPLOADS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
 /// The picked files since the last call.
 pub fn take_uploads() -> Vec<std::path::PathBuf> {
-    std::mem::take(&mut *UPLOADS.lock().unwrap())
+    std::mem::take(&mut *lock(&UPLOADS))
 }
 
 /// `Bridge.onPickedUploads(paths)`: what the picker copied, `|`-separated.
@@ -385,7 +387,7 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onPickedUploads(mu
     if files.is_empty() {
         return;
     }
-    UPLOADS.lock().unwrap().extend(files);
+    lock(&UPLOADS).extend(files);
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }
@@ -422,7 +424,7 @@ static SHORTCUTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The shortcuts asked for since the last call, oldest first.
 pub fn take_shortcuts() -> Vec<String> {
-    std::mem::take(&mut *SHORTCUTS.lock().unwrap())
+    std::mem::take(&mut *lock(&SHORTCUTS))
 }
 
 /// `Bridge.onShortcut(target)`: a launcher shortcut — `search`, `downloads`, `liked` or
@@ -432,7 +434,7 @@ pub extern "system" fn Java_io_github_gabialonso_ytmrs_Bridge_onShortcut(mut env
     let Ok(target) = env.get_string(&target) else { return };
     let target: String = target.into();
     log::info!("shortcut: {target}");
-    SHORTCUTS.lock().unwrap().push(target);
+    lock(&SHORTCUTS).push(target);
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }
@@ -454,7 +456,7 @@ mod background {
     }
 
     pub fn wake() {
-        *SIGNAL.0.lock().unwrap() = true;
+        *lock(&SIGNAL.0) = true;
         SIGNAL.1.notify_one();
     }
 
@@ -470,17 +472,17 @@ mod background {
                 } else {
                     Duration::from_secs(5)
                 };
-                let (mut woken, _) = SIGNAL.1.wait_timeout_while(SIGNAL.0.lock().unwrap(), timeout, |w| !*w).unwrap();
+                let (mut woken, _) = SIGNAL.1.wait_timeout_while(lock(&SIGNAL.0), timeout, |w| !*w).unwrap();
                 *woken = false;
                 drop(woken);
                 if VISIBLE.load(Ordering::Relaxed) {
                     continue;
                 }
                 let now = {
-                    let (t, at) = *clock.lock().unwrap();
+                    let (t, at) = *lock(&clock);
                     t + at.elapsed().as_secs_f64()
                 };
-                app.lock().unwrap().tick(&ctx, now, None);
+                lock(&app).tick(&ctx, now, None);
             })
             .expect("a thread for the background player");
     }

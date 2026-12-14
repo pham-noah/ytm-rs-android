@@ -1575,15 +1575,15 @@ impl App {
         }
         // YTM_UPLOAD=<file>[|<file>…] uploads those files as if they had been picked together.
         if let Some(f) = std::env::var("YTM_UPLOAD").ok().filter(|f| !f.is_empty()) {
-            *app.picked_uploads.lock().unwrap() = Some(f.split('|').map(Into::into).collect());
+            *crate::sync::lock(&app.picked_uploads) = Some(f.split('|').map(Into::into).collect());
         }
         // Dev hooks: YTM_EXPORT_SETTINGS=<file> and YTM_IMPORT_SETTINGS=<file> act as if that
         // file had been picked in Settings › Advanced; not again in the copy an import restarts.
         let restarted = std::env::args().any(|a| a.starts_with("--after="));
         if let Some(f) = dev_var("YTM_EXPORT_SETTINGS") {
-            *app.settings_file.lock().unwrap() = Some(settings_file::Picked::Export(f.into()));
+            *crate::sync::lock(&app.settings_file) = Some(settings_file::Picked::Export(f.into()));
         } else if let Some(f) = dev_var("YTM_IMPORT_SETTINGS").filter(|_| !restarted) {
-            *app.settings_file.lock().unwrap() = Some(settings_file::Picked::Import(settings_file::read(f.as_ref())));
+            *crate::sync::lock(&app.settings_file) = Some(settings_file::Picked::Import(settings_file::read(f.as_ref())));
         }
         // Dev hook: YTM_PROXY_INPUT=<address> opens Settings › Network on Custom with it typed in.
         if let Some(v) = dev_var("YTM_PROXY_INPUT") {
@@ -2255,7 +2255,7 @@ impl App {
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
-        let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
+        let mut files = crate::sync::lock(&self.picked_uploads).take().unwrap_or_default();
         // Songs picked with the phone's own picker, already copied into the app.
         #[cfg(target_os = "android")]
         files.extend(crate::android::take_uploads());
@@ -3072,7 +3072,7 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
         geometry: Option<(Option<egui::Rect>, Option<egui::Rect>)>,
     }
     static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State { last: None, geometry: None });
-    let mut state = STATE.lock().unwrap();
+    let mut state = crate::sync::lock(&STATE);
     let geometry = (raw.screen_rect, raw.viewport().outer_rect);
     let geometry_changed = state.geometry.replace(geometry).is_some_and(|g| g != geometry);
     let acting = full_rate
@@ -3140,7 +3140,9 @@ impl HomeCache {
             match cache.and_then(|c| serde_json::to_vec(&c).ok()) {
                 Some(json) => {
                     let tmp = path.with_extension("json.tmp");
-                    let _ = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path));
+                    if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path)) {
+                        log::warn!("couldn't save the cache {}: {e}", path.display());
+                    }
                 }
                 None => {
                     let _ = std::fs::remove_file(&path);

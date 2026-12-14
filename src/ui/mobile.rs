@@ -64,7 +64,7 @@ pub(super) fn layout(app: &mut App, ui: &mut Ui, now: f64, covered: bool) {
     };
     // A downloaded update adds a strip on top of the bar (not in landscape, no room to
     // spare there). It also raises `bar_height`, so the toast floats above the strip too.
-    let update_h = if rail { 0.0 } else { update_pending(app).then_some(52.0).unwrap_or(0.0) };
+    let update_h = if rail { 0.0 } else if update_pending(app) { 52.0 } else { 0.0 };
     let h = base_h + update_h;
     BAR_H.store(h.to_bits(), Ordering::Relaxed);
 
@@ -805,27 +805,6 @@ pub(super) fn row_or_column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> e
     if phone(ui.ctx()) { ui.vertical(add) } else { ui.horizontal_top(add) }
 }
 
-/// How far a finger moves on a carousel before the swipe counts as sideways or up and down.
-const SLOP: f32 = 8.0;
-/// How far ahead a sideways flick throws a carousel: its speed times this many seconds,
-/// at most a screen's width, then it settles on the nearest card.
-const FLING: f32 = 0.2;
-/// How long a carousel takes to settle on a card once the finger lets go.
-const SETTLE: f64 = 0.28;
-
-/// What a touch that landed on a carousel turned out to be.
-#[derive(Clone, Copy)]
-enum Swipe {
-    /// Too short to tell yet: the carousel stays at this offset.
-    Undecided(f32),
-    /// Sideways: the carousel follows the finger.
-    Sideways,
-    /// Up or down: handed to the page, while the carousel stays at this offset.
-    Page(f32),
-    /// Let go after a sideways swipe: gliding from one offset to a card's, since a time.
-    Settle(f32, f32, f64),
-}
-
 fn page_drag_key() -> egui::Id {
     egui::Id::unique("mobile-page-drag")
 }
@@ -865,77 +844,6 @@ pub(super) fn carousel_id(ctx: &egui::Context, id: egui::Id) -> egui::Id {
         Some(page) if phone(ctx) => id.with((page, ctx.data(|d| d.get_temp::<u32>(page.with("visit")).unwrap_or(0)))),
         _ => id,
     }
-}
-
-/// The offset to keep the carousel with scroll area `area` at, while its swipe isn't
-/// sideways or it settles on a card.
-pub(super) fn carousel_hold(ui: &mut Ui, area: egui::Id) -> Option<f32> {
-    if !phone(ui.ctx()) {
-        return None;
-    }
-    // No coasting of egui's own: letting go settles on a card instead (`carousel_touch`).
-    ui.spacing_mut().scroll.kinetic.decay_time = 0.0;
-    match ui.data(|d| d.get_temp::<Swipe>(area.with("swipe")))? {
-        Swipe::Undecided(x) | Swipe::Page(x) => Some(x),
-        Swipe::Settle(from, to, since) => {
-            let t = ((ui.input(|i| i.time) - since) / SETTLE).clamp(0.0, 1.0) as f32;
-            Some(from + (to - from) * theme::ease_out(t))
-        }
-        Swipe::Sideways => None,
-    }
-}
-
-/// After the carousel with scroll area `area` is shown, scrolled to `offset`, with cards
-/// `step` apart (0: no cards to settle on), its last one ending at `end`, `view` wide. egui gives the whole drag to the innermost
-/// scroll area, which here only moves sideways; once a swipe that landed on the carousel
-/// goes up or down, the page takes the drag over, with its own glide when the finger
-/// lets go. A sideways one ends on a whole card. True on the frame a swipe lets go
-/// headed for the last card: the shelf can load more (Quick picks' `>` does on desktop).
-pub(super) fn carousel_touch(ui: &Ui, area: egui::Id, offset: f32, step: f32, end: f32, view: f32) -> bool {
-    if !phone(ui.ctx()) {
-        return false;
-    }
-    let ctx = ui.ctx();
-    let key = area.with("swipe");
-    let state = ctx.data(|d| d.get_temp::<Swipe>(key));
-    let (down, now) = ctx.input(|i| (i.pointer.primary_down(), i.time));
-    let set = |s: Swipe| {
-        ctx.data_mut(|d| d.insert_temp(key, s));
-        ctx.request_repaint();
-    };
-    match state {
-        None | Some(Swipe::Settle(..)) if down && ctx.is_being_dragged(area.with("area")) => {
-            // Just landed: undo this frame's move and wait for the direction.
-            set(Swipe::Undecided(offset + ctx.input(|i| i.pointer.delta().x)));
-        }
-        Some(Swipe::Undecided(x)) if down => {
-            let Some(moved) = ctx.input(|i| Some(i.pointer.latest_pos()? - i.pointer.press_origin()?)) else { return false };
-            if moved.length() < SLOP {
-                return false;
-            }
-            match ctx.data(|d| d.get_temp::<egui::Id>(page_drag_key())) {
-                // Leaning towards up and down: a page scroll that crosses a carousel stays one.
-                Some(page) if moved.y.abs() > moved.x.abs() * 0.8 => {
-                    ctx.set_dragged_id(page);
-                    set(Swipe::Page(x));
-                }
-                _ => set(Swipe::Sideways),
-            }
-        }
-        Some(Swipe::Sideways) if !down => {
-            // The offset runs against the finger.
-            let throw = (-ctx.input(|i| i.pointer.velocity().x) * FLING).clamp(-view, view);
-            // Stops with the last card at the right edge, not a page's worth of room after it.
-            let max = (end - view).max(0.0);
-            let to = if step > 0.0 { ((offset + throw) / step).round() * step } else { offset + throw };
-            set(Swipe::Settle(offset, to.clamp(0.0, max), now));
-            return max > 0.0 && to >= max - 0.5;
-        }
-        Some(Swipe::Settle(_, _, since)) if now - since < SETTLE => ctx.request_repaint(),
-        Some(Swipe::Undecided(_) | Swipe::Page(_) | Swipe::Settle(..)) if !down => ctx.data_mut(|d| d.remove::<Swipe>(key)),
-        _ => {}
-    }
-    false
 }
 
 /// A row of chips: wrapped onto more lines. It used to scroll sideways on a phone, which

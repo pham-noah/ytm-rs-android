@@ -5,11 +5,19 @@
 #
 #   scripts/dev.sh          build, install, launch
 #   scripts/dev.sh --run    same, then start the app
-set -e
+set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# A previous run killed mid-packaging left the arm64 library parked: put it back
+# before anything reads jniLibs, or this build ships without the phone's library.
+if [ -d android/app/src/main/jniLibs/.arm64-parked ] && [ ! -d android/app/src/main/jniLibs/arm64-v8a ]; then
+  mv android/app/src/main/jniLibs/.arm64-parked android/app/src/main/jniLibs/arm64-v8a
+fi
+
+# The newest installed NDK, like android/build.sh; a pinned number silently breaks
+# when that NDK is updated away.
 export ANDROID_HOME="${ANDROID_HOME:-C:/Users/Noah/AppData/Local/Android/Sdk}"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)}"
 export JAVA_HOME="${YTM_JAVA_HOME:-C:/Program Files/Android/Android Studio/jbr}"
 # bindgen needs libclang, and the machine's own Python clang package is usually where it is
 # when there is no LLVM install. A path that isn't there fails every build at bindgen with a
@@ -39,10 +47,12 @@ cp "$SO" android/app/src/main/jniLibs/x86_64/
 
 echo "== apk"
 # The arm64 library is not needed for the emulator, and gradle would spend minutes
-# compressing it.
+# compressing it. Parked inside jniLibs (not at the repo root, where a killed run
+# left it stranded) and restored by the EXIT trap — and by the check at the top of
+# this script if even that is killed.
 if [ -d android/app/src/main/jniLibs/arm64-v8a ]; then
-  mv android/app/src/main/jniLibs/arm64-v8a .arm64-parked
-  trap 'mv .arm64-parked android/app/src/main/jniLibs/arm64-v8a' EXIT
+  mv android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/.arm64-parked
+  trap 'mv android/app/src/main/jniLibs/.arm64-parked android/app/src/main/jniLibs/arm64-v8a' EXIT
 fi
 (cd android && ./gradlew -q assembleDebug)
 APK=android/app/build/outputs/apk/debug/app-debug.apk

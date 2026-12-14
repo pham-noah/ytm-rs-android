@@ -3031,8 +3031,8 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
     let (note, title, where_it_is): (&str, &str, Option<String>) = (tr!("settings-downloads-note-phone"), tr!("settings-download-folder-phone"), None);
     #[cfg(not(target_os = "android"))]
     let (note, title, where_it_is) = (tr!("settings-downloads-note"), tr!("settings-download-folder"), Some(crate::downloads::folder().display().to_string()));
-    settings_section(ui, tr!("settings-downloads"), None, Some(&note), |ui| {
-        setting_row(ui, &title, where_it_is.as_deref(), |ui| {
+    settings_section(ui, tr!("settings-downloads"), None, Some(note), |ui| {
+        setting_row(ui, title, where_it_is.as_deref(), |ui| {
             #[cfg(target_os = "android")]
             let change = tr!("nav-add-from-folder");
             #[cfg(not(target_os = "android"))]
@@ -4290,7 +4290,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
             (tr!("settings-about-source"), ABOUT_REPO_LABEL, ABOUT_REPO),
             (tr!("settings-about-author"), ABOUT_AUTHOR_LABEL, ABOUT_AUTHOR),
         ] {
-            setting_row(ui, &title, Some(desc), |ui| {
+            setting_row(ui, title, Some(desc), |ui| {
                 if pill(ui, tr!("settings-about-open"), Some(icon::LINK), false).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
@@ -4340,7 +4340,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
             } else {
                 (tr!("settings-open"), icon::FOLDER_OPEN)
             };
-            if pill(ui, &label, Some(glyph), false).clicked() {
+            if pill(ui, label, Some(glyph), false).clicked() {
                 let dir = crate::data_dir();
                 if cfg!(target_os = "android") {
                     ui.ctx().copy_text(dir.display().to_string());
@@ -4417,7 +4417,7 @@ fn network(app: &mut App, ui: &mut Ui) {
     });
     if let Some(s) = pick {
         app.proxy_error = None;
-        *app.proxy_test.lock().unwrap() = None;
+        *crate::sync::lock(&app.proxy_test) = None;
         app.proxy_mode = s.clone();
         // System and Off take effect as picked; a custom address once it's saved.
         if !matches!(s, Setting::Custom(_)) {
@@ -4482,7 +4482,7 @@ fn network(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
     }
     divider(ui);
-    let result = app.proxy_test.lock().unwrap().clone();
+    let result = crate::sync::lock(&app.proxy_test).clone();
     let desc = match &result {
         Some(Some((_, msg))) => msg.clone(),
         Some(None) => tr!("settings-checking").to_owned(),
@@ -4497,13 +4497,13 @@ fn network(app: &mut App, ui: &mut Ui) {
                 other => other.clone(),
             };
             let (slot, b) = (app.proxy_test.clone(), app.backend.clone());
-            *slot.lock().unwrap() = Some(None);
+            *crate::sync::lock(&slot) = Some(None);
             app.backend.spawn(async move {
                 let out = match proxy::test(&s).await {
                     Ok(t) => (true, tr!("settings-test-working", ms = t.as_millis() as u64)),
                     Err(e) => (false, tr!("settings-test-failed", error = format!("{e:#}"))),
                 };
-                *slot.lock().unwrap() = Some(Some(out));
+                *crate::sync::lock(&slot) = Some(Some(out));
                 b.wake();
             });
         }

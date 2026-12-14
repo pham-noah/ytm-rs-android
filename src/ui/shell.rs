@@ -2883,11 +2883,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                                 acts.push(Action::QueueRemove(i));
                             }
                         }
-                        Some(widgets::RowSwipe::Download) => {
-                            if !crate::downloads::is_listed(t) && crate::downloads::path(&t.id).is_none() {
-                                acts.push(Action::Download(t.clone()));
-                            }
+                        Some(widgets::RowSwipe::Download) if !crate::downloads::is_listed(t) && crate::downloads::path(&t.id).is_none() => {
+                            acts.push(Action::Download(t.clone()));
                         }
+                        Some(widgets::RowSwipe::Download) => {}
                         None => {}
                     }
                 } else if side.is_some() {
