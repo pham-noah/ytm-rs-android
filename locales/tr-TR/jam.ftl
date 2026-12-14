@@ -21,6 +21,7 @@ jam-copy-code = Kodu kopyala
 jam-code-copied = Kod kopyalandı
 jam-code-length = Kodlar 6 harf ve rakamdan oluşmaktadır
 jam-allow-add = Misafirler şarkı ekleyebilir
+<<<<<<< HEAD
 jam-allow-add-desc = Çaldıkları şarkılar mevcut şarkının hemen ardından sıraya giriyor.
 jam-allow-control = Misafirler oynatmayı kontrol edebilir
 jam-allow-control-desc = Sıradaki bir şarkıyı çalın ve duraklatın, atlayın, geri dönün, arayın ve şarkıya atlayın.
@@ -32,6 +33,21 @@ jam-follow-host = Sunucuyu takip etmek
 jam-end-desc = Herkes ayrılır; Müziğiniz çalmaya devam ediyor.
 jam-leave-desc = Müzik burada kendi başına çalmaya devam ediyor.
 jam-end-button = Sıkışmayı sonlandır
+=======
+jam-allow-add-desc = Çaldıkları şarkılar sıraya, çalan şarkının hemen arkasına girer.
+jam-allow-play-now = Misafirlerin şarkıları hemen çalar
+jam-allow-play-now-desc = Bir misafirin çaldığı şarkı herkes için hemen başlar. O an çalan şarkı sırada onun önünde kalır; Önceki ile ona dönülebilir.
+jam-allow-control = Misafirler oynatmayı yönetebilir
+jam-allow-control-desc = Çalma ve duraklatma, atlama, geri dönme, ileri-geri sarma ve sıradaki bir şarkıya geçme.
+jam-guest-can-do-both = Şarkı ekleyebilir ve oynatmayı yönetebilirsiniz.
+jam-guest-can-add = Çaldığınız şarkılar sıraya eklenir. Oynatmayı oda sahibi yönetir.
+jam-guest-can-control = Oynatmayı yönetebilirsiniz. Oda sahibi şarkı eklemeyi kapattı.
+jam-host-controls = Sırayı ve oynatmayı oda sahibi yönetir.
+jam-follow-host = Oda sahibini takip ediyorsunuz
+jam-end-desc = Herkes ayrılır; sizin müziğiniz çalmaya devam eder.
+jam-leave-desc = Müzik burada, kendi başınıza çalmaya devam eder.
+jam-end-button = Jam'i bitir
+>>>>>>> 2a5c5e6 (Jam: the host can let guests' songs play right away (#927))
 jam-leave-button = Ayrıl
 jam-people = İnsanlar
 jam-host = Ana Bilgisayar
@@ -47,6 +63,7 @@ jam-not-found = Bu kodla bir jam yok. Kontrol edip yeniden deneyin
 jam-code-taken = Bu jam kodu alınmış, yeniden deneyin
 jam-full = Bu jam dolu
 jam-slow-down = Biraz yavaşlayın
+<<<<<<< HEAD
 jam-host-ended = Toplantı sahibi jam'i bitirdi
 jam-adding-off = Sunucu şarkı eklemeyi devre dışı bıraktı
 jam-added = Sıkışmaya eklendi
@@ -58,3 +75,23 @@ jam-queue-limit = Sıranız dolu ({ $count }). Bir şarkı çalınca başka bir 
 jam-explicit-skipped = Müstehcen bir şarkı atlandı { $name } eklendi
 jam-guest-added = { $name }, “{ $title }”yi ekledi
 jam-guest-queued-next = { $name } sonraki “{ $title }”yi sıraya koydu
+=======
+jam-host-ended = Oda sahibi Jam'i bitirdi
+jam-adding-off = Oda sahibi şarkı eklemeyi kapattı
+jam-added = Jam'e eklendi
+jam-next = Jam'de sıradaki şarkı olarak çalacak
+jam-playing-now = Jam'de şimdi çalıyor
+jam-add-one = Jam'de şarkıları tek tek ekleyin
+jam-host-only-queue = Jam'in sırasını yalnızca oda sahibi değiştirebilir
+jam-host-only-shuffle = Jam'i yalnızca oda sahibi karıştırabilir
+jam-order-added = Eklenme sırasına göre
+jam-order-added-desc = Şarkılar sırasını korur, yeniler her zamanki yerine eklenir.
+jam-order-by-listener = Dinleyiciye göre
+jam-order-by-listener-desc = Herkesin şarkıları sırayla, birer birer çalar. Yeni şarkılar eklendikçe sıraya katılır.
+jam-shuffle-once = Bir kez karıştır
+jam-queue-limit = Sıranız dolu ({ $count }). Biri çaldıktan sonra yeni şarkı ekleyebilirsiniz.
+jam-explicit-skipped = { $name } adlı kişinin eklediği müstehcen şarkı atlandı
+jam-guest-added = { $name }, “{ $title }” şarkısını ekledi
+jam-guest-queued-next = { $name }, “{ $title }” şarkısını sıradaki yaptı
+jam-guest-played = { $name }, “{ $title }” şarkısını açtı
+>>>>>>> 2a5c5e6 (Jam: the host can let guests' songs play right away (#927))
