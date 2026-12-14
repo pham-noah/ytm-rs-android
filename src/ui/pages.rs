@@ -4091,7 +4091,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Updates.
 fn settings_updates(app: &mut App, ui: &mut Ui) {
-    let state = app.updater.as_ref().map(|u| u.state());
+    let state = app.update.updater.as_ref().map(|u| u.state());
     let installed = super::updatable();
     let (mut check, mut restart, mut channel) = (false, false, None);
     settings_section(ui, tr!("settings-updates"), None, None, |ui| {
@@ -4138,7 +4138,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             tr!("settings-automatic-updates-desc")
         };
         setting_row(ui, tr!("settings-automatic-updates"), Some(auto_desc), |ui| {
-            ui.add_enabled_ui(installed, |ui| toggle(ui, &mut app.auto_update, tr!("settings-automatic-updates")));
+            ui.add_enabled_ui(installed, |ui| toggle(ui, &mut app.update.auto, tr!("settings-automatic-updates")));
         });
         divider(ui);
         // A Flatpak gets whichever version Flatpak gives it, and the port an APK per
@@ -4147,11 +4147,11 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             let desc = tr!("extra-channel-release-desc");
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
                 ui.add_enabled_ui(installed, |ui| {
-                    let btn = dropdown_button(ui, if app.update_nightly { tr!("settings-nightly") } else { tr!("settings-stable") }, 140.0, tr!("settings-update-channel"));
+                    let btn = dropdown_button(ui, if app.update.nightly { tr!("settings-nightly") } else { tr!("settings-stable") }, 140.0, tr!("settings-update-channel"));
                     widgets::menu_popup(&btn).show(|ui| {
                         widgets::menu_body(ui, 140.0);
                         for (label, nightly) in [(tr!("settings-stable"), false), (tr!("settings-nightly"), true)] {
-                            if option_row(ui, label, nightly == app.update_nightly).clicked() {
+                            if option_row(ui, label, nightly == app.update.nightly).clicked() {
                                 channel = Some(nightly);
                                 ui.close();
                             }
@@ -4192,7 +4192,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             Some(State::Ready { version, .. } | State::Available { version, .. }) => (version.clone(), true),
             _ => (crate::update::current_version(), false),
         };
-        if let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&notes_v)).filter(|_| !filtering()) {
+        if let Some(md) = app.update.updater.as_ref().and_then(|u| u.notes(&notes_v)).filter(|_| !filtering()) {
             divider(ui);
             let id = egui::Id::unique(("whats-new-open", &notes_v));
             let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(ready);
@@ -4222,7 +4222,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     if let Some(nightly) = channel {
         app.set_update_nightly(nightly);
     }
-    if check && let Some(u) = &app.updater {
+    if check && let Some(u) = &app.update.updater {
         u.check();
     }
     if restart {

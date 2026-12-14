@@ -1,7 +1,7 @@
 //! Reusable, hand-painted widgets. Everything custom-painted gets an accessible name
 //! (`named`), so screen readers and UI Automation can see and invoke it.
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, PointerButton, Pos2, Rect, Response, Sense, TouchId, Ui, Vec2, pos2, vec2};
 
 use super::Action;
 use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
@@ -1925,21 +1925,102 @@ pub struct RowSwipeState {
     from: Option<Pos2>,
     dx: f32,
     side: Option<RowSwipe>,
+    /// The primary touch being tracked, once a `TouchPhase::Start` set it: pointer
+    /// events from the same finger are ignored while it lasts, so the two feeds
+    /// never double-count one gesture.
+    touch: Option<TouchId>,
+    /// A press-held pointer drag (no touch events seen): where it started and the
+    /// button that did it, for the same sideways-lock accounting as `from`.
+    pointer_from: Option<Pos2>,
+    button: Option<PointerButton>,
 }
 
 /// Feed one frame of a row swipe: `events` this frame's, `row` the row's rect, `now`
 /// the input time. Returns the side once locked sideways, and whether letting go
 /// fired. A swipe that goes up or down (there to scroll the list) never counts.
-fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, _now: f64) -> (Option<RowSwipe>, bool) {
+/// Both feeds count: raw touch events (a real finger), and a press-held pointer
+/// drag (what `adb shell input swipe` and other automation drive, no touch events
+/// at all). The two never double-count one gesture: once a touch starts, the
+/// pointer feed is ignored for the rest of that gesture (egui-winit synthesises
+/// pointer events from the same touch), and a pointer started before any touch
+/// is dropped if a touch then arrives. `touch_seen` is the caller's latch of
+/// "a touch event has ever been seen": on a platform whose winit never emits
+/// touch events (the Android AVD) no `Touch::Start` ever sets `state.touch`,
+/// so the pointer feed keys off that latch too, or it would wipe `state`
+/// on every automation press and never lock.
+fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, _now: f64, touch_seen: bool) -> (Option<RowSwipe>, bool) {
     let mut fired = false;
     let mut locked: Option<RowSwipe> = None;
     for e in events {
         match e {
-            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, .. } => {
+            egui::Event::PointerMoved(pos) => {
+                // `adb shell input swipe` (and most automation) drives the pointer, not
+                // touch events: a press-held drag that goes sideways is a row swipe too.
+                // A real finger also produces pointer events alongside its touch events,
+                // so when a touch is being tracked this feed stays out of the way
+                // (`state.touch`): the touch feed alone drives the gesture.
+                if (state.touch.is_none() && !touch_seen)
+                    && let Some(from) = state.pointer_from
+                    && state.button == Some(egui::PointerButton::Primary)
+                {
+                    let d = *pos - from;
+                    if d.x.abs() > d.y.abs() && d.x.abs() > ROW_SWIPE_LOCK {
+                        state.side = RowSwipe::from_dx(d.x);
+                        locked = state.side;
+                        state.dx = d.x.clamp(-ROW_SWIPE_MAX, ROW_SWIPE_MAX);
+                    } else if state.side.is_none() {
+                        state.dx = 0.0;
+                    }
+                }
+            }
+            egui::Event::PointerButton {
+                button,
+                pressed: true,
+                pos,
+                ..
+            } => {
+                if state.touch.is_none() && !touch_seen {
+                    *state = RowSwipeState::default();
+                    locked = None;
+                    if row.contains(*pos) {
+                        state.pointer_from = Some(*pos);
+                        state.button = Some(*button);
+                    }
+                }
+            }
+            egui::Event::PointerButton {
+                button,
+                pressed: false,
+                pos,
+                ..
+            } => {
+                if (state.touch.is_none() && !touch_seen)
+                    && Some(*button) == state.button
+                    && let Some(from) = state.pointer_from.take()
+                    && let Some(side) = state.side
+                {
+                    locked = Some(side);
+                    let d = *pos - from;
+                    fired = side.fired(d.x);
+                    // Keep the locked side for this frame's reveal; the reset is
+                    // the next press's job (the touch feed clears on End instead).
+                    state.dx = 0.0;
+                } else if state.touch.is_none() && !touch_seen {
+                    *state = RowSwipeState::default();
+                }
+            }
+            egui::Event::PointerGone => {
+                if state.touch.is_none() && !touch_seen {
+                    *state = RowSwipeState::default();
+                    locked = None;
+                }
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, id, .. } => {
                 *state = RowSwipeState::default();
                 locked = None;
                 if row.contains(*pos) {
                     state.from = Some(*pos);
+                    state.touch = Some(*id);
                 }
             }
             egui::Event::Touch { phase: egui::TouchPhase::Move, pos, .. } => {
@@ -1980,8 +2061,13 @@ fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, 
 /// state. `None` side: nothing to show.
 pub fn row_swipe(ui: &Ui, id: egui::Id, row: Rect) -> (Option<RowSwipe>, bool) {
     let (events, now) = ui.input(|i| (i.events.clone(), i.time));
+    let mut touch_seen: bool = ui.data(|d| d.get_temp(egui::Id::unique("row-touch-seen"))).unwrap_or(false);
+    if !touch_seen && events.iter().any(|e| matches!(e, egui::Event::Touch { .. })) {
+        touch_seen = true;
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("row-touch-seen"), true));
+    }
     let mut state: RowSwipeState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    let out = feed_row_swipe(&mut state, &events, row, now);
+    let out = feed_row_swipe(&mut state, &events, row, now, touch_seen);
     ui.data_mut(|d| d.insert_temp(id, state));
     out
 }
@@ -3406,9 +3492,9 @@ mod row_swipe_tests {
 
     /// A sideways swipe from (x, y) by dx, letting go at the end.
     fn swipe_x(state: &mut RowSwipeState, from: Pos2, dx: f32) -> (Option<RowSwipe>, bool) {
-        feed_row_swipe(state, &[touch(TouchPhase::Start, from.x, from.y)], ROW, 0.0);
-        let mid = feed_row_swipe(state, &[touch(TouchPhase::Move, from.x + dx / 2.0, from.y)], ROW, 0.1);
-        let end = feed_row_swipe(state, &[touch(TouchPhase::End, from.x + dx, from.y)], ROW, 0.2);
+        feed_row_swipe(state, &[touch(TouchPhase::Start, from.x, from.y)], ROW, 0.0, true);
+        let mid = feed_row_swipe(state, &[touch(TouchPhase::Move, from.x + dx / 2.0, from.y)], ROW, 0.1, true);
+        let end = feed_row_swipe(state, &[touch(TouchPhase::End, from.x + dx, from.y)], ROW, 0.2, true);
         (mid.0.or(end.0), end.1)
     }
 
@@ -3435,18 +3521,18 @@ mod row_swipe_tests {
     #[test]
     fn a_vertical_swipe_never_locks_sideways() {
         let mut s = RowSwipeState::default();
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
-        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 100.0, 60.0)], ROW, 0.1);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0, true);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 100.0, 60.0)], ROW, 0.1, true);
         assert_eq!(out, (None, false));
-        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 100.0, 40.0)], ROW, 0.2);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 100.0, 40.0)], ROW, 0.2, true);
         assert_eq!(out, (None, false));
     }
 
     #[test]
     fn a_tap_is_not_a_swipe() {
         let mut s = RowSwipeState::default();
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
-        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 102.0, 129.0)], ROW, 0.1);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0, true);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 102.0, 129.0)], ROW, 0.1, true);
         assert_eq!(out, (None, false));
         assert_eq!(RowSwipe::from_dx(ROW_SWIPE_LOCK + 1.0), Some(RowSwipe::Remove));
         assert_eq!(RowSwipe::from_dx(-(ROW_SWIPE_LOCK + 1.0)), Some(RowSwipe::Download));
@@ -3454,21 +3540,51 @@ mod row_swipe_tests {
     }
 
     #[test]
+    fn an_automated_pointer_drag_swipes_without_touch_events() {
+        use egui::{Modifiers, PointerButton};
+        let mut s = RowSwipeState::default();
+        let press = |pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE };
+        let release = |pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
+        // A leftward drag (what `adb shell input swipe` drives) locks Download and fires.
+        feed_row_swipe(&mut s, &[press(pos2(200.0, 128.0))], ROW, 0.0, false);
+        let mid = feed_row_swipe(&mut s, &[egui::Event::PointerMoved(pos2(140.0, 128.0))], ROW, 0.1, false);
+        assert_eq!(mid.0, Some(RowSwipe::Download));
+        assert_eq!(s.dx, -60.0);
+        let end = feed_row_swipe(&mut s, &[release(pos2(80.0, 128.0))], ROW, 0.2, false);
+        assert_eq!(end, (Some(RowSwipe::Download), true));
+        // A short leftward drag that isn't past the fire threshold does not fire.
+        feed_row_swipe(&mut s, &[press(pos2(200.0, 128.0))], ROW, 0.3, false);
+        feed_row_swipe(&mut s, &[egui::Event::PointerMoved(pos2(170.0, 128.0))], ROW, 0.4, false);
+        let end = feed_row_swipe(&mut s, &[release(pos2(170.0, 128.0))], ROW, 0.5, false);
+        assert_eq!(end, (Some(RowSwipe::Download), false));
+        // A vertical pointer drag scrolls instead: never locks, never fires.
+        feed_row_swipe(&mut s, &[press(pos2(100.0, 128.0))], ROW, 0.6, false);
+        let mid = feed_row_swipe(&mut s, &[egui::Event::PointerMoved(pos2(100.0, 60.0))], ROW, 0.7, false);
+        assert_eq!(mid, (None, false));
+        let end = feed_row_swipe(&mut s, &[release(pos2(100.0, 40.0))], ROW, 0.8, false);
+        assert!(!end.1);
+        // A secondary-button press never starts a swipe.
+        feed_row_swipe(&mut s, &[Event::PointerButton { pos: pos2(100.0, 128.0), button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE }], ROW, 0.9, false);
+        let end = feed_row_swipe(&mut s, &[Event::PointerButton { pos: pos2(300.0, 128.0), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE }], ROW, 1.0, false);
+        assert_eq!(end, (None, false));
+    }
+
+    #[test]
     fn a_swipe_off_the_row_does_not_start() {
         let mut s = RowSwipeState::default();
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 300.0)], ROW, 0.0);
-        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 220.0, 300.0)], ROW, 0.1);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 300.0)], ROW, 0.0, true);
+        let out = feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 220.0, 300.0)], ROW, 0.1, true);
         assert_eq!(out, (None, false));
     }
 
     #[test]
     fn the_offset_clamps_and_a_cancel_clears_it() {
         let mut s = RowSwipeState::default();
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0);
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 500.0, 128.0)], ROW, 0.1);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0, true);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 500.0, 128.0)], ROW, 0.1, true);
         assert_eq!(s.dx, super::ROW_SWIPE_MAX);
         assert_eq!(s.side, Some(RowSwipe::Remove));
-        feed_row_swipe(&mut s, &[touch(TouchPhase::Cancel, 500.0, 128.0)], ROW, 0.2);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Cancel, 500.0, 128.0)], ROW, 0.2, true);
         assert_eq!((s.dx, s.side), (0.0, None));
     }
 }

@@ -202,12 +202,12 @@ fn tab_items(app: &App) -> [(char, &'static str, Page, bool); 4] {
 /// whether the strip above the mini player shows. Kept on `App` (`update_seen`) so
 /// dismissal is once per version, not once per launch.
 fn update_pending(app: &App) -> bool {
-    let Some(u) = app.updater.as_ref() else { return false };
+    let Some(u) = app.update.updater.as_ref() else { return false };
     let version = match u.state() {
         crate::update::State::Ready { version, .. } | crate::update::State::Available { version, .. } => version,
         _ => return false,
     };
-    app.update_seen.as_ref() != Some(&version)
+    app.update.seen.as_ref() != Some(&version)
 }
 
 /// A downloaded update, said quietly instead of with the desktop's modal: a strip above
@@ -215,14 +215,14 @@ fn update_pending(app: &App) -> bool {
 /// the way. Dismissing it is once per version (`update_seen`), so it doesn't come back
 /// every launch; tapping it opens the notes dialog, where Install lives.
 fn update_strip(app: &mut App, ui: &mut Ui, r: Rect) {
-    let Some(updater) = app.updater.clone() else { return };
+    let Some(updater) = app.update.updater.clone() else { return };
     let state = updater.state();
     let (version, ready_to_install) = match &state {
         crate::update::State::Ready { version, .. } => (version.clone(), true),
         crate::update::State::Available { version, .. } => (version.clone(), false),
         _ => return,
     };
-    if app.update_seen.as_ref() == Some(&version) {
+    if app.update.seen.as_ref() == Some(&version) {
         return;
     }
     let accent = app.accent_color();
@@ -251,7 +251,7 @@ fn update_strip(app: &mut App, ui: &mut Ui, r: Rect) {
     }
     icon_at(ui, close.center(), icon::X, 15.0, theme::text());
     if close_resp.clicked() {
-        app.update_seen = Some(version.clone());
+        app.update.seen = Some(version.clone());
         return;
     }
     if resp.clicked() {

@@ -267,17 +267,17 @@ pub struct NotesDialog {
 
 pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let Some(d) = app.notes_dialog.clone() else { return };
-    let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
+    let body = app.update.updater.as_ref().and_then(|u| u.notes(&d.version));
     // For a packaged copy, which can't install it itself: the new package to download,
     // except in a Flatpak, which Flatpak updates.
-    let available = app.updater.as_ref().and_then(|u| match u.state() {
+    let available = app.update.updater.as_ref().and_then(|u| match u.state() {
         crate::update::State::Available { version, url } if d.ready && version == d.version => Some(url),
         _ => None,
     });
     let deb_url = available.clone().filter(|_| !crate::update::flatpak());
     // Only while that version is still the one downloaded: a later check moves the
     // state on (an Available one to Checking), and Restart would then install nothing.
-    let ready = app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));
+    let ready = app.update.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));
     let (mut close, mut restart) = (false, false);
     let accent = app.accent_color();
     widgets::modal_extras(ctx, egui::Id::unique("release-notes"));
@@ -365,7 +365,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
 /// "Updated to X" in the corner on the first launch of a new version.
 pub fn card(app: &mut App, ctx: &egui::Context) {
     let Some(version) = app.whats_new.clone() else { return };
-    let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&version)) else { return };
+    let Some(md) = app.update.updater.as_ref().and_then(|u| u.notes(&version)) else { return };
     let (items, more) = summary(&parse(&md));
     if items.is_empty() {
         app.whats_new = None;

@@ -465,6 +465,25 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
+/// The app's own update state: the updater itself and the bookkeeping around it
+/// (whether checks run, when the last one ran, what has been announced or seen).
+/// One field on `App` instead of seven; `App::new` loads it from the same keys.
+#[derive(Default)]
+pub(super) struct Update {
+    updater: Option<crate::update::Updater>,
+    /// Automatic update checks (Settings › General).
+    auto: bool,
+    /// Updates from the nightly channel rather than stable.
+    nightly: bool,
+    /// When the last automatic update check ran (app time, s).
+    checked: Option<f64>,
+    announced: bool,
+    /// The last version a packaged copy said was out, so it says so once per version.
+    seen: Option<String>,
+    /// The user picked "Restart to update": install on exit, then relaunch.
+    restart_for_update: bool,
+}
+
 pub struct App {
     // Fields are grouped by owner: each block below is only touched by that block's
     // module. Order inside a block is the declaration order; the initialiser in
@@ -992,23 +1011,16 @@ pub struct App {
     undo: Option<undo::Undo>,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
-    updater: Option<crate::update::Updater>,
+    /// The app's own update state: the updater plus the check/announce bookkeeping
+    /// around it (see `integrations::tick_updates`). Grouped so the update fields
+    /// read as one thing; `App::new` fills it from the same settings keys.
+    update: Update,
     /// The cache Settings › Storage measures and clears.
     storage: crate::cache::Storage,
-    auto_update: bool,
-    /// Updates from the nightly channel rather than stable.
-    update_nightly: bool,
-    /// When the last automatic update check ran (app time, s).
-    update_checked: Option<f64>,
-    update_announced: bool,
-    /// The last version a packaged copy said was out, so it says so once per version.
-    update_seen: Option<String>,
     /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
     /// Version whose "Updated to" card is showing, on the first launch after an update.
     whats_new: Option<String>,
-    /// The user picked "Restart to update": install on exit, then relaunch.
-    restart_for_update: bool,
     /// Settings › Network: the saved proxy setting (`proxy::active()` is this run's),
     /// the mode picked on the page, the custom address being typed, its error, and
     /// the last connection test (`Some(None)` while one runs).
@@ -1335,14 +1347,20 @@ impl App {
             destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
             language,
-            updater: None,
+            update: Update {
+                updater: None,
+                auto: get("auto_update").is_none_or(|v| v == "1"),
+                // A nightly build stays on nightlies until told otherwise. In a Flatpak,
+                // Flatpak picks the version, so it's whichever this build is.
+                nightly: get("update_channel")
+                    .filter(|_| !crate::update::flatpak())
+                    .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
+                checked: None,
+                announced: false,
+                seen: get("update_seen"),
+                restart_for_update: false,
+            },
             storage: Default::default(),
-            auto_update: get("auto_update").is_none_or(|v| v == "1"),
-            // A nightly build stays on nightlies until told otherwise. In a Flatpak,
-            // Flatpak picks the version, so it's whichever this build is.
-            update_nightly: get("update_channel")
-                .filter(|_| !crate::update::flatpak())
-                .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
             autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
             autostart_error: None,
@@ -1367,9 +1385,6 @@ impl App {
             window_hidden: false,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
-            update_checked: None,
-            update_announced: false,
-            update_seen: get("update_seen"),
             notes_dialog: None,
             // First launch of a newer version than last time: show what changed.
             // YTM_WHATS_NEW=1 shows the card for this version regardless.
@@ -1378,7 +1393,6 @@ impl App {
                 let last = get("last_version");
                 (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))).then_some(current)
             },
-            restart_for_update: false,
             proxy_saved: crate::proxy::active().clone(),
             proxy_mode: crate::proxy::active().clone(),
             proxy_url: match crate::proxy::active() {
@@ -2080,7 +2094,7 @@ impl App {
     /// waiting to install keeps its files.
     fn clear_cache(&mut self, ctx: &egui::Context) {
         use crate::update::State;
-        let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
+        let keep_updates = self.update.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
         self.storage.clear(ctx, self.backend.data_dir(), keep_updates);
     }
 
@@ -2928,8 +2942,8 @@ impl eframe::App for App {
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());
         storage.set_string("language", self.language.clone().unwrap_or_default());
-        storage.set_string("auto_update", b(self.auto_update));
-        storage.set_string("update_channel", if self.update_nightly { "nightly" } else { "stable" }.to_owned());
+        storage.set_string("auto_update", b(self.update.auto));
+        storage.set_string("update_channel", if self.update.nightly { "nightly" } else { "stable" }.to_owned());
         // eframe has just saved the window's geometry. Minimized or in the tray that's
         // 0×0 at -32000, which would reopen as a speck: keep the last real one instead.
         if self.window_hidden {
@@ -2961,7 +2975,7 @@ impl eframe::App for App {
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
         }
-        if let Some(v) = &self.update_seen {
+        if let Some(v) = &self.update.seen {
             storage.set_string("update_seen", v.clone());
         }
         storage.set_string("discord_enabled", b(self.discord_enabled));
@@ -3050,11 +3064,11 @@ impl eframe::App for App {
         }
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).
-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
-        if let Some(u) = &self.updater
-            && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
+        let update_ready = self.update.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+        if let Some(u) = &self.update.updater
+            && (self.update.restart_for_update || self.update.auto || (self.restart_app && update_ready))
         {
-            u.install(self.restart_for_update || self.restart_app);
+            u.install(self.update.restart_for_update || self.restart_app);
         }
         if self.restart_app && !update_ready {
             relaunch();
