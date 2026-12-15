@@ -24,6 +24,7 @@ mod lyrics;
 mod model;
 mod opus;
 mod preset;
+mod quality;
 mod stream;
 mod sync;
 mod theme;
