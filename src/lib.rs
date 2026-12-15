@@ -23,6 +23,7 @@ mod innertube;
 mod jsc;
 mod lyrics;
 mod model;
+mod mp3;
 mod opus;
 mod preset;
 mod quality;
