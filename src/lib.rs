@@ -15,6 +15,7 @@ mod android;
 mod i18n;
 mod art;
 mod audio;
+mod audio_cache;
 mod backend;
 mod bidi;
 mod images;

@@ -40,7 +40,7 @@ const HEAD_BLOCKS: usize = 2;
 /// one video) aren't kept whole. Each reader keeps a window around where it reads,
 /// `AHEAD` blocks forward (about 5 minutes at 256 kbps) and `BEHIND` back; the rest is dropped and
 /// fetched again if a seek goes back to it.
-const WINDOWED_FROM: u64 = 40 * 1024 * 1024;
+pub const WINDOWED_FROM: u64 = 40 * 1024 * 1024;
 const AHEAD: usize = 40;
 const BEHIND: usize = 8;
 
@@ -256,11 +256,6 @@ impl Shared {
         self.inner).blocks.iter().all(Option::is_some)
     }
 
-    /// Whether the download was stopped (the song skipped or replaced).
-    pub fn cancelled(&self) -> bool {crate::sync::lock(&
-        self.inner).cancelled
-    }
-
     /// One block, for other modules' tests.
     #[cfg(test)]
     pub fn put_for_test(&self, idx: usize, data: bytes::Bytes) {
@@ -342,6 +337,11 @@ impl Shared {
     pub fn filling(&self) -> bool {
         let inner =crate::sync::lock(&self.inner);
         !inner.cancelled && inner.error.is_none() && (0..inner.limit).any(|i| inner.blocks[i].is_none() && inner.in_window(i))
+    }
+
+    /// Stopped with `cancel`: skipped, or a prefetch that was superseded.
+    pub fn cancelled(&self) -> bool {
+        self.inner.lock().unwrap().cancelled
     }
 
     /// Stop downloading (e.g. a prefetch that was superseded).
