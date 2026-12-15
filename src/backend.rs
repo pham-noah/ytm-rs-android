@@ -1620,7 +1620,7 @@ impl Backend {
                 Ok(ytm::song(api, id, me).await?.map(LinkTo::Song))
             }
             Link::Resolve(url) => Ok(ytm::resolve(api, url).await?.map(LinkTo::Page)),
-            Link::Page(_) | Link::Jam(_) => Ok(None),
+            Link::Page(_) | Link::Jam(_) | Link::Theme(_) => Ok(None),
         }
     }
 

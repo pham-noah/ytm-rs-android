@@ -13,6 +13,7 @@ mod collections;
 mod colorpick;
 mod comments;
 mod related;
+mod theme_store;
 mod dev;
 mod dialogs;
 mod find;
@@ -877,6 +878,8 @@ pub struct App {
     // --- settings (persisted & appearance) ---
     /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
     settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
+    /// Themes installed from where they're shared, or from a file.
+    themes: theme_store::Themes,
     rating_settings: ratings::Settings,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
@@ -1353,6 +1356,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
+            themes: Default::default(),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -2422,6 +2426,7 @@ impl App {
         // file can only be picked in the first place where a picker exists.
         if let Some(ref mut frame) = frame {
             self.settings_file_picked(ctx, frame);
+            self.themes_poll();
         }
         transfer::poll(self, ctx, now);
         let wayland = frame.as_deref().is_some_and(integrations::is_wayland);
@@ -2655,8 +2660,10 @@ impl eframe::App for App {
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
             self.chrome_applied = Some(String::new());
         }
-        // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        // With the lyrics look picked from another theme, whose font may be another too. By
+        // where each is kept, not by id: an installed theme replaced by a newer version of
+        // itself keeps its id, and is another theme to apply.
+        let chrome = format!("{:p}|{:p}", look, self.lyric_prefs.style(look));
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));

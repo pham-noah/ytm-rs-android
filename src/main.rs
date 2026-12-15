@@ -58,6 +58,7 @@ mod sponsorblock;
 mod stream;
 mod sync;
 mod theme;
+mod themes_site;
 mod transfer;
 mod translate;
 mod tray;
@@ -146,6 +147,8 @@ fn main() -> eframe::Result {
     i18n::init_before_window(&data_dir().join("app.ron"));
     proxy::init(&data_dir());
     rtss::init(&data_dir());
+    // Installed themes, before the saved one is looked up by its id.
+    preset::load_installed(&preset::themes_dir(&data_dir()));
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.

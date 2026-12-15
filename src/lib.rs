@@ -28,6 +28,7 @@ mod quality;
 mod stream;
 mod sync;
 mod theme;
+mod themes_site;
 mod ui;
 mod vault;
 mod webmusic;
