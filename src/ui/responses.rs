@@ -965,6 +965,7 @@ impl App {
             picks_expanded: false,
         });
         self.home_loading = false;
+        self.home_stale = false;
         if self.page == Page::Home {
             self.loading = false;
         }
