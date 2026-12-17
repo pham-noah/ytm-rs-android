@@ -2473,7 +2473,10 @@ fn shelf(s: &Value) -> Option<Shelf> {
     let strapline = text(&h["strapline"]);
     let strap_thumb = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]).into_iter().next().map(|t| t.url);
     let own = page_type(&h["thumbnail"]["musicThumbnailRenderer"]["onTap"]) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL");
-    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).collect();
+    // Quick picks and Recommended songs hold song rows that YouTube Music types as videos (a
+    // channel's cover, a music video). They play as audio like any song, so only the video
+    // cards are dropped.
+    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i) || !i["musicResponsiveListItemRenderer"].is_null()).collect();
     let kind = if podcasts() && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
@@ -2922,6 +2925,47 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A song row or a video card, typed as `kind`.
+    fn home_item(renderer: &str, id: &str, kind: &str) -> Value {
+        let watch = json!({"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": kind}}});
+        match renderer {
+            "musicResponsiveListItemRenderer" => json!({renderer: {
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": format!("Song {id}"), "navigationEndpoint": {"watchEndpoint": watch}}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Some Artist"}]}}},
+                ],
+                "playlistItemData": {"videoId": id},
+            }}),
+            _ => json!({renderer: {"title": {"runs": [{"text": format!("Video {id}")}]}, "navigationEndpoint": {"watchEndpoint": watch}}}),
+        }
+    }
+
+    fn home_shelf(title: &str, items: Vec<Value>) -> Shelf {
+        let header = json!({"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}});
+        shelf(&json!({"musicCarouselShelfRenderer": {"header": header, "contents": items}})).expect("a shelf")
+    }
+
+    #[test]
+    fn home_song_shelf_keeps_rows_typed_as_videos() {
+        let row = "musicResponsiveListItemRenderer";
+        let items = vec![
+            home_item(row, "aaaaaaaaaaa", "MUSIC_VIDEO_TYPE_ATV"),
+            home_item(row, "bbbbbbbbbbb", "MUSIC_VIDEO_TYPE_UGC"),
+            home_item(row, "ccccccccccc", "MUSIC_VIDEO_TYPE_OMV"),
+        ];
+        let ShelfKind::Songs { tracks, .. } = home_shelf("Quick picks", items).kind else { panic!("not a song shelf") };
+        let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+    }
+
+    #[test]
+    fn home_cards_for_videos_are_still_dropped() {
+        let card = "musicTwoRowItemRenderer";
+        let items = vec![home_item(card, "aaaaaaaaaaa", "MUSIC_VIDEO_TYPE_ATV"), home_item(card, "bbbbbbbbbbb", "MUSIC_VIDEO_TYPE_UGC")];
+        let ShelfKind::Cards(cards) = home_shelf("Trending", items).kind else { panic!("not a card shelf") };
+        assert_eq!(cards.len(), 1);
+    }
 
     #[test]
     fn only_a_confirmed_like_goes_with_the_other_version() {
