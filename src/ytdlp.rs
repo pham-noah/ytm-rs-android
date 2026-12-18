@@ -298,7 +298,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
             Some(_) => "quickjs",
         };
         log::info!("yt-dlp: {version} with {with}");
-        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)
+        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format, Some(version.as_str()))
     })
     .await??;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
@@ -340,19 +340,31 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// The one `--extractor-args` value: yt-dlp's own default player script can't be solved
-/// by older builds, while the `tv` one can. Kept in a single value, as that's what
-/// yt-dlp merges.
-fn extractor_args(format: Format) -> String {
+/// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
+/// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
+/// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
+/// `tv` fails a signed-in song there (`KeyError('tv')`); they're asked for their default,
+/// even if a yt-dlp config file asks for another. Up to 2026.12.06 an empty variant
+/// means that. From 2026.12.12 an empty one is an invalid name that leaves the player
+/// unsolved, and the word is `default`, which older builds don't know. A build whose
+/// version can't be read is taken for a current one. Kept in a single value, as that's
+/// what yt-dlp merges.
+fn extractor_args(format: Format, version: Option<&str>) -> String {
+    // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
+    let variant = match version {
+        Some(v) if v < "2026.11.23" => "tv",
+        Some(v) if v < "2026.12.12" => "",
+        _ => "default",
+    };
     match format {
-        Format::File => "youtube:player_js_variant=tv".to_owned(),
-        Format::SafariHls => "youtube:player_client=web_safari;player_js_variant=tv".to_owned(),
+        Format::File => format!("youtube:player_js_variant={variant}"),
+        Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
     }
 }
 
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
 /// when there's no Node or Deno on the `PATH` for it to find.
-fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
+fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format, version: Option<&str>) -> anyhow::Result<Stream> {
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
@@ -397,7 +409,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         }
     };
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
-    cmd.args(["--extractor-args", &extractor_args(format)]);
+    cmd.args(["--extractor-args", &extractor_args(format, version)]);
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
@@ -499,12 +511,14 @@ fn error(stderr: &str) -> &str {
 /// What yt-dlp warns about a song not playing, in its words. A warning is logged as the
 /// one of these it has, never as itself: any of them can quote a secret from its config
 /// or the cookie file (a skipped cookie line, a po_token, a .netrc password).
-const TOLD: [&str; 11] = [
+const TOLD: [&str; 13] = [
     "The provided YouTube account cookies are no longer valid",
     "Login with password is not supported",
     "No supported JavaScript runtime could be found",
     "n challenge solving failed",
     "Signature solving failed",
+    "Invalid player JS variant",
+    "Unknown STS suffix",
     "require a GVS PO Token which was not provided",
     "Unable to fetch GVS PO Token",
     "but missing Data Sync ID for account",
@@ -555,9 +569,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tv_player_script_is_always_asked_for() {
-        assert_eq!(extractor_args(Format::File), "youtube:player_js_variant=tv");
-        assert_eq!(extractor_args(Format::SafariHls), "youtube:player_client=web_safari;player_js_variant=tv");
+    fn each_build_is_asked_for_a_player_script_in_its_own_words() {
+        for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
+            assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
+            assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
+        }
+        for empty in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), Some("2026.12.11.233000")] {
+            assert_eq!(extractor_args(Format::File, empty), "youtube:player_js_variant=");
+            assert_eq!(extractor_args(Format::SafariHls, empty), "youtube:player_client=web_safari;player_js_variant=");
+        }
+        for new in [Some("2026.12.12"), Some("2026.12.12.090000"), Some("2026.12.20"), None] {
+            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=default");
+            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=default");
+        }
     }
 
     #[test]
@@ -580,7 +604,7 @@ WARNING: [youtube] n challenge solving failed
         let bin = dir.join("fake-ytdlp");
         std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
+        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File, None).unwrap();
         assert_eq!(stream.size, 123);
         assert_eq!(stream.available_at, Some(1796321737.5));
         std::fs::remove_dir_all(dir).unwrap();
@@ -797,7 +821,7 @@ mod cookie_file_tests {
             };
             std::fs::write(&bin, script).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File, None);
             assert_eq!(result.is_ok(), success);
             assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
         }
