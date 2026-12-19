@@ -1214,11 +1214,8 @@ impl Drop for EarlyVideo {
 }
 
 /// How long a play waits for a music video's song version before playing the video.
-const PLAY_SONG_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
-/// A lookup still going after this starts the music video's own stream alongside, so
-/// it's ready to play when no song turns up.
-const EARLY_VIDEO_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
 /// A prefetch has until the song before it ends.
+const PLAY_SONG_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
 const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The playlists made lately, and when.
@@ -2556,20 +2553,20 @@ impl Backend {
         // actually plays.
         let was_carried = carried.is_some();
         let mut early = EarlyVideo(None);
+        // The listed track's own start opens alongside the song-version lookup from the
+        // first instant: for a plain song (no lookup at all) the tap never waits on the
+        // version check, and for a music video it's the fallback ready when no song is
+        // found. In the lookup case it's dropped unused when a song wins.
+        if carried.is_none() {
+            let (this, id) = (self.clone(), listed.to_owned());
+            early.0 = Some(tokio::spawn(async move { this.open_stream(&id, true).await }));
+        }
         let mut song = match carried {
             Some(song) => Some(song),
             None => {
-                let lookup = self.song_version(listed, song_of, PLAY_SONG_WAIT);
-                tokio::pin!(lookup);
-                match tokio::time::timeout(EARLY_VIDEO_AFTER, &mut lookup).await {
-                    Ok(song) => song,
-                    Err(_) => {
-                        // Just its start, until it turns out to be the one that plays.
-                        let (this, id) = (self.clone(), listed.to_owned());
-                        early.0 = Some(tokio::spawn(async move { this.open_stream(&id, true).await }));
-                        lookup.await
-                    }
-                }
+                // `early` is already opening the listed track alongside (see above); the
+                // lookup only decides whether the song version replaces it.
+                self.song_version(listed, song_of, PLAY_SONG_WAIT).await
             }
         };
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
@@ -2616,7 +2613,7 @@ impl Backend {
                 if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
                     return Ok(());
                 }
-                // Taken only for the video; otherwise dropping `early` stops it.
+                // Taken only for the listed track itself; otherwise dropping `early` stops it.
                 let opened = match early.0.take_if(|_| song.is_none()) {
                     Some(open) => {
                         log::debug!("play {video_id} (gen {generation}): stream opened during the song lookup");
@@ -3394,14 +3391,30 @@ impl Backend {
                     Err(e) => log::warn!("{video_id}: no signed-in player took it ({e:#}); trying iOS Producer"),
                 }
             }
-            anyhow::ensure!(!self.refused(video_id, Source::IosProducer), "{}", crate::tr!("backend-stream-refused"));
-            return Ok((Source::IosProducer, self.resolve_from(Source::IosProducer, video_id, Want::Aac).await?));
+            match self.ios_producer(video_id).await {
+                Ok(found) => return Ok(found),
+                Err(ios) => {
+                    log::info!("{video_id}: iOS Producer can't play it either ({ios:#})");
+                    return Err(ios);
+                }
+            }
         }
         match self.resolve_from(Source::VisionOs, video_id, want).await {
             Ok(s) => Ok((Source::VisionOs, s)),
-            // Age-restricted or Premium-only: only signed-in web players get it.
+            // Age-restricted or Premium-only: only signed-in web players get it. The bot
+            // check first, though: it's a network wall, not a song wall, and iOS Producer
+            // (also anonymous) often walks around it.
             Err(e) if needs_account(&e) => {
                 log::info!("{video_id} needs a signed-in player ({e:#})");
+                if bot_check(&e) {
+                    match self.ios_producer(video_id).await {
+                        Ok(found) => {
+                            log::info!("{video_id}: bot check; iOS Producer plays it");
+                            return Ok(found);
+                        }
+                        Err(ios) => log::warn!("{video_id}: iOS Producer after bot check failed: {ios:#}"),
+                    }
+                }
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
                 self.signed_in(&session, video_id, want, bot_check(&e)).await
             }
@@ -3423,13 +3436,10 @@ impl Backend {
                         Err(web) => log::warn!("{video_id}: signed-in retry failed: {web:#}"),
                     }
                 }
-                if self.refused(video_id, Source::IosProducer) {
-                    return Err(anyhow::anyhow!("{}", crate::tr!("backend-stream-refused")));
-                }
-                match self.resolve_from(Source::IosProducer, video_id, Want::Aac).await {
-                    Ok(s) => {
+                match self.ios_producer(video_id).await {
+                    Ok(found) => {
                         log::info!("{video_id}: visionOS said {e}; iOS Producer plays it");
-                        Ok((Source::IosProducer, s))
+                        Ok(found)
                     }
                     Err(ios) => {
                         log::info!("{video_id}: iOS Producer can't play it either ({ios:#})");
@@ -3439,6 +3449,13 @@ impl Backend {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// iOS Producer's stream, unless it refused this song lately: the other anonymous
+    /// player, tried after signed-in ones (and, on a visionOS bot check, before them).
+    async fn ios_producer(&self, video_id: &str) -> anyhow::Result<(Source, ResolvedStream)> {
+        anyhow::ensure!(!self.refused(video_id, Source::IosProducer), "{}", crate::tr!("backend-stream-refused"));
+        Ok((Source::IosProducer, self.resolve_from(Source::IosProducer, video_id, Want::Aac).await?))
     }
 
     /// For a song visionOS says isn't available, ask the signed-in web player: an RSS
