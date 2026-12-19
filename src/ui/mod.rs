@@ -372,6 +372,8 @@ enum Dialog {
     ConfirmClearCache,
     /// Installed themes with a newer version, asked about once after a launch.
     ThemeUpdates(Vec<theme_updates::Update>),
+    /// Clearing the listening history (Settings > Storage), asked about first.
+    ConfirmClearHistory,
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -575,6 +577,9 @@ pub struct App {
     /// Settings › Storage › Keep played songs on disk, and the size it's kept to (GB).
     audio_cache: bool,
     audio_cache_gb: u32,
+    /// Settings > Storage > Keep listening history, and the history itself.
+    listening_on: bool,
+    listening: crate::history::History,
     /// Play an official music video as its song version when one is found.
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
@@ -1232,6 +1237,9 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
+        // On unless turned off: it stays on this computer. Test instances keep nothing.
+        let listening_on = get("listening_history").is_none_or(|v| v == "1");
+        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
@@ -1410,6 +1418,8 @@ impl App {
             backup_stream,
             audio_cache,
             audio_cache_gb,
+            listening_on,
+            listening,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
@@ -2545,6 +2555,7 @@ impl App {
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_scrobbles();
+        self.sync_history();
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         self.tick_themes(ctx, now);
@@ -3079,6 +3090,7 @@ impl eframe::App for App {
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("audio_cache", b(self.audio_cache));
+        storage.set_string("listening_history", b(self.listening_on));
         storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
@@ -3224,6 +3236,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        self.listening.quit();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);

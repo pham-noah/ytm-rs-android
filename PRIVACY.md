@@ -19,3 +19,5 @@ ytm-rs has no accounts of its own and collects nothing about you. It only talks 
 - **AirPlay speakers on your local network**, only when **Settings › Playback › Find speakers on your network** is on: the app looks for them (mDNS), and the one you pick in Play on receives the music you play, the app's name and your PC's network address. Nothing leaves your local network.
 
 The app itself sends no analytics, telemetry or crash reports.
+
+**Listening history** (Settings › Storage › Keep listening history, on unless you turn it off) notes on your PC which songs you play, when, and how much of each you hear, for your listening stats. It's kept in `history.db` in the app's data folder, never sent anywhere, and you can export it or clear it in the same place. Each play also carries a short code made from your account and channel (a hash, not the ID itself), to tell accounts apart, and exports include it.

@@ -51,6 +51,7 @@ mod elsewhere;
 mod destination;
 mod discord_data;
 mod downloads;
+mod history;
 mod fullscreen;
 mod hls;
 mod jam;
