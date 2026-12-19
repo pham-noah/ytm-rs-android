@@ -1,9 +1,4 @@
-//! Android glue: the NativeActivity entry point and the JNI bridge to the Kotlin side
-//! (`android/app/src/main/java/.../Bridge.kt`).
-//!
-//! Rust → Kotlin: static methods on `Bridge`, called through [`call`].
-//! Kotlin → Rust: the `Java_..._Bridge_*` functions in the modules that handle them
-//! (sign-in in `login.rs`, media buttons in `media.rs`).
+//! See `docs/adr/0002-android-glue.md`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

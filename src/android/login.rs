@@ -1,6 +1,4 @@
-//! "Sign in with Google" on Android: the Kotlin `LoginActivity` shows Google's sign-in
-//! page in a WebView and, once it lands on music.youtube.com with a session, hands back
-//! the youtube.com `Cookie` header (HttpOnly cookies included, read from CookieManager).
+//! See `docs/adr/0006-google-sign-in.md`.
 
 use std::path::PathBuf;
 use std::sync::Mutex;

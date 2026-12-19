@@ -69,3 +69,9 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The fork's own comment lines only go down (scripts/comment-baseline.json). Upstream
+      # files are not counted, so picking their commits never trips this.
+      - name: Comment ratchet
+        if: runner.os == 'Linux' && hashFiles('scripts/comment_ratchet.py') != ''
+        run: python3 scripts/comment_ratchet.py

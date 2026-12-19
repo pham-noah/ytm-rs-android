@@ -23,16 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Keeps the process in the foreground while music plays, so Android doesn't stop it
- * with the screen off, and shows the media notification. While paused the notification
- * stays (and can be swiped away) but the service is no longer in the foreground.
- *
- * <p>It is the app's media browser too: Android Auto, Wear, a car's screen and anything
- * else that speaks {@code MediaBrowser} see "Up next" — the queue from the song playing
- * down — and can pick a row, which plays it here. Rust hands the list over as JSON
- * ({@link Bridge#setQueue}); a pick comes back as {@link Bridge#onQueuePlay}.
- */
+/** See `docs/adr/0014-playback-service.md`. */
 @SuppressWarnings("deprecation") // android.media.browse has no framework replacement; androidx is not linked in.
 public class PlaybackService extends MediaBrowserService {
     private static final String TAG = "ytm-rs";

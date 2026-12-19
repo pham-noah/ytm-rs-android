@@ -1,5 +1,4 @@
-//! Android: no Discord Rich Presence. There is no local Discord to hand a card to, so the
-//! client never starts; the card's shape still lives in `discord_data.rs` for the settings.
+//! See `docs/adr/0012-no-discord.md`.
 
 pub use crate::discord_data::*;
 

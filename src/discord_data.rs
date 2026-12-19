@@ -1,6 +1,4 @@
-//! The Discord card's shape its settings are saved in: what a presence says and how the
-//! card looks. Kept apart from the client (`discord.rs`), since the phone has no Discord
-//! to talk to but still draws the settings and the card.
+//! See `docs/adr/0018-discord-card-data.md`.
 
 use serde::{Deserialize, Serialize};
 

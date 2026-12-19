@@ -1,5 +1,4 @@
-//! Poison-proof lock guards: recovering the guard after a panic instead of
-//! unwrapping, so one panic under lock doesn't take every later lock with it.
+//! See `docs/adr/0013-poison-proof-locks.md`.
 
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 

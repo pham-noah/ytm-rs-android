@@ -1,8 +1,4 @@
-//! The Android build: a cdylib whose `android_main` NativeActivity starts.
-//!
-//! Desktop builds keep using `main.rs` untouched (this file is empty there), so merging
-//! upstream stays simple. The module list mirrors `main.rs`; modules that only make
-//! sense on a desktop are swapped for the Android versions in `src/android/`.
+//! See `docs/adr/0001-android-build.md`.
 #![cfg(target_os = "android")]
 // Desktop-only helpers in the shared modules go unused here.
 #![allow(dead_code, unused_imports)]

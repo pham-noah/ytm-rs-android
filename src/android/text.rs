@@ -1,7 +1,4 @@
-//! Typing on the phone's keyboard. NativeActivity's own view isn't a text editor, so a
-//! keyboard sends it only keys its key map knows: no "ñ" or "á", no words committed from
-//! suggestions. Instead the Java `TextInput` view takes the keyboard while an egui text
-//! field has focus and passes what's typed here, where it becomes egui events.
+//! See `docs/adr/0005-text-input.md`.
 
 use std::sync::Mutex;
 

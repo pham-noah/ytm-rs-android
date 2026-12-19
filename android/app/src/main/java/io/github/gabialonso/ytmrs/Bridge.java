@@ -10,10 +10,7 @@ import android.webkit.WebStorage;
 
 import java.lang.ref.WeakReference;
 
-/**
- * The JNI bridge. Rust calls the static methods below from its own threads (see
- * src/android/mod.rs); the native methods are implemented in Rust.
- */
+/** See `docs/adr/0016-jni-bridge.md`. */
 public final class Bridge {
     private static Context app;
     private static WeakReference<Activity> activity = new WeakReference<>(null);

@@ -1,5 +1,4 @@
-//! Android: no tray. `Tray::new` fails with [`Unsupported`], so "Close to tray" never
-//! takes effect and the setting says why.
+//! See `docs/adr/0011-no-tray.md`.
 
 /// What the tray's icon and menu ask the app to do: the same list as the desktop's, since
 /// the settings and `integrations.rs` name every one of them, though nothing sends them.

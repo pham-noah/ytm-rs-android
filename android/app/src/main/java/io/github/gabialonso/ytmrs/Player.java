@@ -26,12 +26,7 @@ import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/**
- * What the system knows of the player: the MediaSession (lock screen, notification,
- * headset and Bluetooth buttons), audio focus, and the locks that keep streaming going
- * with the screen off. The player itself is in Rust; this follows what Rust says and
- * passes the buttons back. Main thread only.
- */
+/** See `docs/adr/0015-player-system.md`. */
 final class Player {
     private static final String TAG = "ytm-rs";
     private static Player instance;
@@ -243,7 +238,6 @@ final class Player {
         });
     }
 
-    /** The app is closing: the system forgets the player. */
     void release() {
         listenForNoisy(false);
         if (hasFocus) audio.abandonAudioFocusRequest(focus);

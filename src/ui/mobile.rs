@@ -1,10 +1,4 @@
-//! The phone layout (the Android build held upright): the same pages, rows, cards, now
-//! playing and settings as the desktop window, in a phone's chrome. A mini player and
-//! tabs along the bottom take the sidebar's and the player bar's place; in now playing
-//! the bottom area holds its seek bar and buttons instead.
-//!
-//! Everything phone-only lives here, so the shared code only asks [`phone`] at the few
-//! places where the two layouts part.
+//! See `docs/adr/0003-phone-layout.md`.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -441,7 +435,6 @@ fn controls(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
         ui.painter().text(pos2(r.right(), times_y), Align2::RIGHT_CENTER, fmt_time(total as u32), theme::regular(12.5), dim);
     }
 
-    // Transport.
     let cy = r.top() + 86.0;
     let c = r.center().x;
     let step = (r.width() / 4.6).min(84.0);

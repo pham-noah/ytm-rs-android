@@ -9,11 +9,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.window.OnBackInvokedDispatcher;
 
-/**
- * The egui app. NativeActivity loads libytm_rs.so and runs its {@code android_main} on a
- * thread of its own; this subclass tells Rust when the app is on screen and keeps the
- * player alive across Back.
- */
+/** See `docs/adr/0017-main-activity.md`. */
 public class MainActivity extends NativeActivity {
     static {
         // Loaded here too (not only by NativeActivity's dlopen) so the JVM finds the

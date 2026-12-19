@@ -1,10 +1,4 @@
-//! Android media integration: a `MediaSession` in the Kotlin `PlaybackService` (lock
-//! screen, notification, headset and Bluetooth buttons). The service also keeps the
-//! process in the foreground so audio goes on with the screen off.
-//!
-//! Rust sends the song and the play state; the buttons come back through
-//! `Bridge.onMediaCommand` as [`MediaControlEvent`]s, the same events souvlaki gives
-//! the desktop builds.
+//! See `docs/adr/0004-media-session.md`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -180,7 +174,6 @@ impl Media {
         });
     }
 
-    /// A song starts playing at `at`.
     pub fn start(&mut self, at: Duration) {
         self.send(true, at);
     }

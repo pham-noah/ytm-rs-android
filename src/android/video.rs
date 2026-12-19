@@ -1,8 +1,4 @@
-//! Android: no music videos (CPU decoding costs too much battery). A player fails at
-//! once, so the cover art stays.
-//!
-//! The MP4 byte helpers at the top are here for the audio path (`stream.rs`, `m4a.rs`),
-//! which reads the same boxes to find where a song's parts are.
+//! See `docs/adr/0008-no-music-videos.md`.
 
 use std::sync::Arc;
 
