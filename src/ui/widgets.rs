@@ -130,6 +130,29 @@ pub fn galley_wrapped(
     galley_wrapped_based(ui, text, font, color, width, rows, None)
 }
 
+/// [`galley_wrapped`] with words broken anywhere (a long word gets its own rows
+/// character by character instead of being cut): for a phone row's title
+/// ("Wednesday Morning, 3 A.M." at a large font scale), where one unbreakable
+/// word would otherwise still end in an ellipsis at the row cap.
+pub fn galley_wrapped_break(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    let width = width.max(10.0);
+    if !crate::bidi::has_rtl(text) {
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
+        job.wrap.max_rows = rows;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        return ui.fonts_mut(|f| f.layout_job(job));
+    }
+    galley_wrapped_based(ui, text, font, color, width, rows, None)
+}
+
 /// [`galley_wrapped`], read right to left or not as `base` says (see [`galley_based`]).
 pub fn galley_wrapped_based(
     ui: &Ui,
@@ -285,27 +308,9 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
     let gap = (side * 0.4).round() / ppp;
     let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
-    let snap = |v: f32| (v * ppp).round() / ppp;
-    let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
+    let b = Rect::from_min_size(pos2(snap(r.right() + gap, ppp), snap(r.center().y - side / ppp / 2.0, ppp)), Vec2::splat(side / ppp));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
-    // Only the current scale's masks are kept; a new scale drops the old ones.
-    type Masks = (f32, std::collections::HashMap<usize, egui::TextureHandle>);
-    let side = side as usize;
-    let id = egui::Id::unique("explicit-badge");
-    let cached = ui.ctx().data_mut(|d| {
-        let (scale, masks) = d.get_temp_mut_or_default::<Masks>(id);
-        if *scale != ppp {
-            *scale = ppp;
-            masks.clear();
-        }
-        masks.get(&side).cloned()
-    });
-    let tex = cached.unwrap_or_else(|| {
-        let t = ui.ctx().load_texture("explicit-badge", badge_mask(side), egui::TextureOptions::LINEAR);
-        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Masks>(id).1.insert(side, t.clone()));
-        t
-    });
-    ui.painter().image(tex.id(), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
+    ui.painter().image(badge_texture(ui, side as usize, ppp), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
     (r.union(b), elided)
 }
 
@@ -317,6 +322,37 @@ pub fn title_at(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::Fon
         tip_full_text(ui, rect, title);
     }
     rect
+}
+
+/// A point snapped to a physical pixel, as [`title_at_elided`] places its badge.
+fn snap(v: f32, ppp: f32) -> f32 {
+    (v * ppp).round() / ppp
+}
+
+/// Whether `color` is opaque enough for a hover tooltip to be worth registering.
+fn color_ok(color: Color32) -> bool {
+    color.a() >= 16
+}
+
+/// The explicit-badge mask texture at `side` physical pixels, made once per size and
+/// dropped when the scale changes (one texel a screen pixel, so it stays sharp).
+fn badge_texture(ui: &Ui, side: usize, ppp: f32) -> egui::TextureId {
+    type Masks = (f32, std::collections::HashMap<usize, egui::TextureHandle>);
+    let id = egui::Id::unique("explicit-badge");
+    let cached = ui.ctx().data_mut(|d| {
+        let (scale, masks) = d.get_temp_mut_or_default::<Masks>(id);
+        if *scale != ppp {
+            *scale = ppp;
+            masks.clear();
+        }
+        masks.get(&side).cloned()
+    });
+    let tex = cached.unwrap_or_else(|| {
+        let t = ui.ctx().load_texture("explicit-badge", badge_mask(side), egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Masks>(egui::Id::unique("explicit-badge")).1.insert(side, t.clone()));
+        t
+    });
+    tex.id()
 }
 
 /// A rounded square with an E cut out of it, `side` pixels across, as white coverage
@@ -373,6 +409,22 @@ pub fn linked_text(
 ) -> Rect {
     let g = galley(ui, text, font, color, width);
     let rect = Rect::from_min_size(pos, g.size());
+    linked_text_galley(ui, pos, text, links, g, rect, color, acts)
+}
+
+/// [`linked_text`] over an already-laid-out galley: `rect` is its bounds (a wrapped
+/// subtitle is taller than the one-line `g.size()` would say at the same width).
+#[allow(clippy::too_many_arguments)]
+pub fn linked_text_galley(
+    ui: &Ui,
+    pos: Pos2,
+    text: &str,
+    links: &[Link],
+    g: std::sync::Arc<egui::Galley>,
+    rect: Rect,
+    color: Color32,
+    acts: &mut Vec<Action>,
+) -> Rect {
     // Names are found in the text as shown: right-to-left text is reordered, its names
     // with it, and they no longer come in reading order.
     let shown = g.job.text.clone();
@@ -953,11 +1005,14 @@ pub fn card_text_height(ui: &Ui, name_h: f32) -> f32 {
 }
 
 /// The most a card's name can take at any width: two lines of the card's title font.
+/// A subtitle needing two lines at a large font scale takes the same room again, so a
+/// shelf sizing for the worst case budgets it: `name + subtitle`, both at their most.
 pub fn card_text_height_most(ui: &Ui) -> f32 {
     let look = &crate::preset::active().app.card_look;
     let font = theme::weighted(look.title_weight, look.title_px);
     let two = ui.ctx().fonts_mut(|f| f.row_height(&font)) * 2.0;
-    card_text_height(ui, two)
+    let sub = ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0)));
+    card_text_height(ui, two) + sub
 }
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
@@ -966,7 +1021,10 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     // The name takes one line or two at this width, and the card is that tall: a wrapped name
     // must not draw the subtitle past the space the card asked for, where a shelf cuts it.
     let title = galley_wrapped(ui, &c.title, theme::weighted(crate::preset::active().app.card_look.title_weight, crate::preset::active().app.card_look.title_px), theme::text(), width, 2);
-    let height = width + card_text_height(ui, title.size().y);
+    // A subtitle that needs two lines makes the card that much taller, or the shelf
+    // that sizes it (`card_text_height_most`) cuts the second line off.
+    let sub_h = ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0))) * if is_elided(&galley(ui, &c.subtitle, theme::regular(13.0), theme::text_dim(), width - 36.0), &c.subtitle) { 2.0 } else { 1.0 };
+    let height = width + card_text_height(ui, title.size().y) + (sub_h - ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0))));
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -1041,7 +1099,20 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    let sub_color = theme::with_alpha(theme::text_dim(), cl.subtitle_alpha);
+    // The subtitle wraps to two lines when one line would cut it: at a large font scale
+    // the kind and the name ("Album • Ariana Grande") do not fit even the widest card.
+    let sub_font = theme::regular(13.0);
+    let sub_w = width - 36.0 - mark_w;
+    let sub_one = galley(ui, &c.subtitle, sub_font.clone(), sub_color, sub_w);
+    let (sub_g, sub_rows) = if is_elided(&sub_one, &c.subtitle) {
+        (galley_wrapped(ui, &c.subtitle, sub_font, sub_color, sub_w, 2), 2.0)
+    } else {
+        (sub_one, 1.0)
+    };
+    let sub_h = ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0))) * sub_rows;
+    let sub_rect = Rect::from_min_size(pos2(rect.left() + mark_w, sub_y), vec2(sub_g.size().x, sub_h));
+    linked_text_galley(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, sub_g, sub_rect, sub_color, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     // A card is narrow: the box is as big as fits inside its corner without eating the title.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 22.0, sub_y + 6.0), Vec2::splat(44.0));
@@ -1849,6 +1920,42 @@ pub fn row_height(ui: &Ui) -> f32 {
     crate::preset::active().app.row_look.height + ui.spacing().item_spacing.y
 }
 
+/// A phone song row's own extra height at a large font scale: one subtitle line
+/// always (so the subtitle can wrap to two lines instead of cutting the artist
+/// off), plus one title line when the title itself needs three lines at this
+/// width (measured against the row's text width). Keyed on egui's zoom factor
+/// (Android's fontScale): every layout size is in points and does not change
+/// with zoom, only the points that fit on screen shrink. At 1.0, and on
+/// desktop, there is no extra.
+fn phone_row_extra(ui: &Ui, title: &str) -> f32 {
+    if !super::mobile::phone(ui.ctx()) || ui.ctx().zoom_factor() <= 1.1 {
+        return 0.0;
+    }
+    let sub = ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0)));
+    // The row's text room, as `track_row` computes it: thumb and gap, the
+    // duration column with this phone's save mark, the menu and the padding.
+    // A two-line title fits the one-line extra; a title still cut at two lines
+    // takes a third line's height too.
+    let look = &crate::preset::active().app.row_look;
+    let avail = ui.available_width() - 41.0 - look.pad;
+    let text_w = (avail - 52.0 - 30.0 - look.thumb_px - 14.0).max(40.0);
+    let g = galley_wrapped(ui, title, theme::semibold(14.5), theme::text(), text_w, 2);
+    if is_elided(&g, title) { sub * 2.0 } else { sub }
+}
+
+/// The one stride a virtualized list lays rows out at: the preset height plus
+/// the subtitle line every phone row gets at a large font scale. A row whose
+/// title runs to three lines is one line taller than this; `track_row` eats
+/// the difference out of the item spacing that follows it, so the list's
+/// positions stay exact.
+pub fn phone_stride(ui: &Ui) -> f32 {
+    if super::mobile::phone(ui.ctx()) && ui.ctx().zoom_factor() > 1.1 {
+        row_height(ui) + ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0)))
+    } else {
+        row_height(ui)
+    }
+}
+
 /// A long list of song rows: only the ones on screen are built; the rest is empty space
 /// of the same height. `row(ui, i)` draws row `i`, under an id of its own so its hover
 /// and menu state don't jump to another song as the list scrolls.
@@ -1858,7 +1965,12 @@ pub fn visible_rows(ui: &mut Ui, n: usize, row: impl FnMut(&mut Ui, usize)) {
 
 /// `visible_rows`, with `gap` of space under row `after`.
 pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: impl FnMut(&mut Ui, usize)) {
-    let h = row_height(ui);
+    // One stride for the whole list. At a large phone font scale a title running
+    // to three lines needs a second extra line its neighbours do not (`track_row`
+    // grants it and the gap chunk below it absorbs the growth): the list keeps
+    // the one-line stride and `track_row` hides the excess in the item spacing
+    // after it. Off that path every row is exactly the stride.
+    let h = phone_stride(ui);
     let top = ui.cursor().top();
     let clip = ui.clip_rect();
     let gap = if after < n { gap } else { 0.0 };
@@ -2126,7 +2238,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         None => &crate::preset::active().app.row_look,
     };
-    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height + phone_row_extra(ui, &t.title)), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return base;
     }
@@ -2264,7 +2376,14 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         (_, Some(by)) => Some(by.clone()),
         (sub, _) => sub,
     };
-    let title_y = if sub.is_some() { cy - 18.0 } else { cy - 9.0 };
+    // At a large phone font scale the row is one subtitle line taller (see
+    // `phone_row_extra`), the title wraps to two lines when one would cut it, and the
+    // subtitle wraps under it. At 1.0 both stay on one line exactly as before. The
+    // title's top is one line above its one-line place, so a wrapped title's second
+    // line ends where the one-line title began, above the subtitle.
+    let extra = phone_row_extra(ui, &t.title);
+    let title_h = ui.ctx().fonts_mut(|f| f.row_height(&theme::semibold(14.5)));
+    let title_y = if sub.is_some() { cy - 18.0 - (extra / 2.0 + title_h) } else { cy - 9.0 };
     // A downloaded song is marked at the start of its second line (of its only one, with none).
     let marked = crate::downloads::is_listed(t);
     let mark_w = if marked { DOWNLOAD_MARK_W } else { 0.0 };
@@ -2272,9 +2391,79 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if marked {
         download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
     }
-    title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
+    if extra > 0.0 {
+        // Two lines for a long title instead of a cut one; the explicit badge trails
+        // the drawn text by a line's height, as `title_at_elided` places it after.
+        let tfont = theme::semibold(14.5);
+        let tone = galley(ui, &t.title, tfont.clone(), title_col, title_room);
+        if is_elided(&tone, &t.title) {
+            // Word wrap first (whole words); break-anywhere only when a single
+            // word is wider than the row, so ordinary titles keep their words
+            // intact. The row was granted a third line for this title (see
+            // `phone_row_extra`), so a title needing it wraps to three here.
+            let rows = if extra > title_h { 3 } else { 2 };
+            let words = galley_wrapped(ui, &t.title, tfont.clone(), title_col, title_room, rows);
+            let g = if is_elided(&words, &t.title) && t.title.split_whitespace().any(|w| ui.fonts_mut(|f| f.layout_no_wrap(w.to_owned(), tfont.clone(), Color32::WHITE).size().x) > title_room) {
+                galley_wrapped_break(ui, &t.title, tfont.clone(), title_col, title_room, 3)
+            } else {
+                words
+            };
+            let lines = g.rows.len() as f32;
+            let trect = Rect::from_min_size(pos2(title_x, title_y - (lines - 2.0).max(0.0) * title_h), g.size());
+            ui.painter().galley(trect.min, g.clone(), title_col);
+            if color_ok(title_col) {
+                tip_if_elided(ui, trect, &g, &t.title);
+            }
+            if t.explicit {
+                let ppp = ui.ctx().pixels_per_point();
+                let side = (tfont.size * 0.8 * ppp).round().max(9.0);
+                let gap = (side * 0.4).round() / ppp;
+                let b = Rect::from_min_size(pos2(snap(title_x + g.size().x + gap, ppp), snap(title_y + g.size().y / 2.0 - side / ppp / 2.0, ppp)), Vec2::splat(side / ppp));
+                ui.painter().image(badge_texture(ui, side as usize, ppp), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), title_col);
+            }
+        } else {
+            title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, tfont, title_col, title_room);
+        }
+    } else {
+        title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
+    }
     if let Some(sub) = &sub {
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+        // Wrapped to two lines in the tall row; one line otherwise. When even two
+        // lines cut it ("Simon & Garfunkel • 4.5M plays" at this width), the play
+        // count costs more than its room: the artist alone, whole.
+        if extra > 0.0 {
+            // Below the title wherever it starts: one-line titles keep the subtitle
+            // one line below them, wrapped titles start it after their last line.
+            let title_bot = title_y + if is_elided(&galley(ui, &t.title, theme::semibold(14.5), title_col, title_room), &t.title) {
+                let rows = if extra > title_h { 3 } else { 2 };
+                let words = galley_wrapped(ui, &t.title, theme::semibold(14.5), title_col, title_room, rows);
+                let lines = if is_elided(&words, &t.title) && t.title.split_whitespace().any(|w| ui.fonts_mut(|f| f.layout_no_wrap(w.to_owned(), theme::semibold(14.5), Color32::WHITE).size().x) > title_room) {
+                    galley_wrapped_break(ui, &t.title, theme::semibold(14.5), title_col, title_room, 3).rows.len() as f32
+                } else {
+                    words.rows.len() as f32
+                };
+                title_h * lines
+            } else { title_h };
+            let sub_y = title_bot + 2.0;
+            let w = title_w - mark_w;
+            let one = galley(ui, sub, theme::regular(13.0), dim, w);
+            if is_elided(&one, sub) {
+                let g = galley_wrapped(ui, sub, theme::regular(13.0), dim, w, 2);
+                if is_elided(&g, sub) && !t.artists.is_empty() {
+                    let artist = t.artist_line();
+                    let ag = galley_wrapped(ui, &artist, theme::regular(13.0), dim, w, 2);
+                    let sub_rect = Rect::from_min_size(pos2(x + mark_w, sub_y), ag.size());
+                    linked_text_galley(ui, pos2(x + mark_w, sub_y), sub, &t.artists, ag, sub_rect, dim, acts);
+                } else {
+                    let sub_rect = Rect::from_min_size(pos2(x + mark_w, sub_y), g.size());
+                    linked_text_galley(ui, pos2(x + mark_w, sub_y), sub, &t.artists, g, sub_rect, dim, acts);
+                }
+            } else {
+                linked_text(ui, pos2(x + mark_w, sub_y), sub, &t.artists, theme::regular(13.0), dim, w, acts);
+            }
+        } else {
+            linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+        }
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);

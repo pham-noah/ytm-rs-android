@@ -2602,7 +2602,9 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
                 }
             }
         }
-        ui.add_space(10.0);
+        // The floating phone bar covers the sheet's bottom edge: without trailing room
+        // the last row stays under the mini-player at rest (the pages pad the same way).
+        ui.add_space(10.0 + super::mobile::bar_height().unwrap_or(0.0));
     });
     if let Some(t) = pick {
         settings_open(app, t);

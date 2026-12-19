@@ -2811,7 +2811,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
     if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
         ui.data_mut(|d| d.insert_temp(shown, at));
-        area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
+        area = area.vertical_scroll_offset(start as f32 * widgets::phone_stride(ui));
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     area.show(ui, |ui| {
@@ -2853,7 +2853,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let bare = on_phone;
             let o = widgets::RowOpts { current, added, remove, queue_remove, bare, ..rows.opts(liked, t, None, false) };
             let swipe_id = egui::Id::unique(("queue-swipe", salt, i));
-            let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), widgets::row_height(ui) - ui.spacing().item_spacing.y));
+            let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), widgets::phone_stride(ui) - ui.spacing().item_spacing.y));
             let (dx, pull_side) = if on_phone { widgets::row_swipe_offset(ui, swipe_id) } else { (0.0, None) };
             if on_phone
                 && let Some(side) = pull_side

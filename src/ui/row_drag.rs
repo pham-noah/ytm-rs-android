@@ -6,7 +6,7 @@
 use egui::{Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::queue::Entry;
-use super::widgets::{paint_cover, row_height, text_at};
+use super::widgets::{paint_cover, phone_stride, text_at};
 use crate::model::Track;
 use crate::theme;
 
@@ -85,7 +85,7 @@ pub fn grip_entry(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, e
 fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>) {
     let id = list.with(("grip", i));
     let finger = finger(ui);
-    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), phone_stride(ui)));
     // A finger's first swipe after the mouse came down on a grip still there from it, and
     // egui gave it the press: the grip stays for that swipe, and scrolls as a shelf does.
     if finger && ui.ctx().is_being_dragged(id) {
@@ -139,7 +139,7 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
     let (from, id) = keep(ui, drag, list)?;
     let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
     let clip = ui.clip_rect();
-    let h = row_height(ui);
+    let h = phone_stride(ui);
     let width = ui.max_rect().x_range();
     let over = pos.filter(|p| p.x >= width.min - SIDE_MARGIN && p.x <= width.max + SIDE_MARGIN);
     let gap = over.map(|p| rows.gap_at(p.y, h));
@@ -172,7 +172,7 @@ pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Opt
     let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
     let clip = ui.clip_rect();
     let p = pos.filter(|p| clip.contains(*p))?;
-    let h = row_height(ui);
+    let h = phone_stride(ui);
     let gap = rows.gap_at(p.y, h);
     if !down {
         return drag.take().map(|d| (gap, d.track));
@@ -306,7 +306,7 @@ mod tests {
     use super::{SCROLL_EDGE, SCROLL_SPEED, edge_speed, gap_at};
     use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip, note_pointer, receive, target};
     use crate::model::Track;
-    use crate::ui::widgets::{self, RowOpts, row_height, track_row, visible_rows};
+    use crate::ui::widgets::{self, RowOpts, phone_stride, track_row, visible_rows};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, RawInput, pos2, vec2};
 
     const WIDTH: f32 = 800.0;
@@ -385,7 +385,7 @@ mod tests {
                 let area = egui::ScrollArea::vertical().id_salt("test-scroll").auto_shrink(false).show(ui, |ui| {
                     let top = ui.cursor().top();
                     self.top = top;
-                    self.row = row_height(ui);
+                    self.row = phone_stride(ui);
                     let mut acts = Vec::new();
                     let (songs, drag, clicked) = (&self.songs, &mut self.drag, &mut self.clicked);
                     visible_rows(ui, songs.len(), |ui, i| {
