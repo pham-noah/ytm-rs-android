@@ -47,6 +47,7 @@ mod backdrop;
 mod cache;
 mod canvas;
 mod deeplink;
+mod elsewhere;
 mod destination;
 mod discord_data;
 mod downloads;

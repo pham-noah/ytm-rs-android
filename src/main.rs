@@ -26,6 +26,7 @@ mod deeplink;
 mod destination;
 mod discord;
 mod discord_data;
+mod elsewhere;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 mod downloads;
