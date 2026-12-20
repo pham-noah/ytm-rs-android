@@ -1004,8 +1004,26 @@ pub struct App {
     autoscroll: autoscroll::Autoscroll,
     /// A song row being dragged.
     row_drag: Option<row_drag::RowDrag>,
+    /// A queue row taken out that's folding away in its list: the removal
+    /// stands (with its Undo toast) when the fold ends. One at a time: a
+    /// second removal settles this one on the spot first.
+    pending_remove: Option<queue::PendingRemove>,
+    /// Playlist rows taken out that are folding away on their page: their
+    /// list, what was taken (for the Undo once they leave), when the fold
+    /// started, and the rows' entries. They stay in the kept collection
+    /// while folding -- the page draws them shrinking -- and leave it when
+    /// the fold ends (`settle_folding_rows`), which is also when their Undo
+    /// toast goes up. The optimistic edit is recorded at once, so a reload
+    /// landing mid-fold holds them out.
+    folding_rows: Option<FoldingRows>,
     logged_in: bool,
     toast: Option<(String, f64)>,
+    /// Plain messages said while an Undo toast is up, and a message said while
+    /// another plain toast shows: they wait their turn instead of replacing
+    /// (and settling) what's up. Shown one at a time under the toast now up,
+    /// capped so a burst of downloads can't queue forever. An Undo toast never
+    /// waits: it settles what's up and goes in at once.
+    toast_waiting: std::collections::VecDeque<String>,
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
     undo: Option<undo::Undo>,
@@ -1098,6 +1116,19 @@ pub struct App {
 
 /// Longest crossfade offered, in seconds.
 pub(super) const CROSSFADE_MAX: u32 = 12;
+
+/// Playlist rows taken out that fold away on their page before leaving the
+/// kept collection (see `folding_rows` on `App`).
+pub(super) struct FoldingRows {
+    /// The playlist they came out of.
+    id: String,
+    /// What was taken, for the Undo once they leave.
+    taken: Vec<lists::Taken>,
+    /// The rows' own positions in the collection when taken out (sorted).
+    rows: Vec<usize>,
+    /// When taken out (egui time): the fold runs from here.
+    at: f64,
+}
 
 /// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
@@ -1491,6 +1522,8 @@ impl App {
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
+            pending_remove: None,
+            folding_rows: None,
             settings_open: false,
             settings_tab: Default::default(),
             settings_query: String::new(),
@@ -1530,6 +1563,7 @@ impl App {
             recognizing: Default::default(),
             jam: Default::default(),
             toast: None,
+            toast_waiting: std::collections::VecDeque::new(),
             toast_after_unlike: None,
             undo: None,
             toast_folder: None,
@@ -2059,15 +2093,45 @@ impl App {
         }));
     }
 
+    /// How many plain messages may wait behind the toast now up. Past this the
+    /// oldest waiting message is dropped: a burst of completions says the newest
+    /// few, not dozens nobody will still be watching for.
+    const TOAST_WAITING_MAX: usize = 3;
+
     fn toast(&mut self, msg: impl Into<String>) {
         let msg = without_urls(msg.into());
         if !self.pending_unlikes().is_empty() {
             self.toast_after_unlike = Some(msg);
             return;
         }
+        // Another toast is up (an Undo's, or a plain one still showing): this
+        // one waits its turn behind it instead of replacing it. Replacing an
+        // Undo toast would settle the Undo on the spot, which is the jump this
+        // avoids; replacing a plain toast would lose its message unread.
+        if self.toast.is_some() {
+            if self.toast_waiting.len() >= Self::TOAST_WAITING_MAX {
+                self.toast_waiting.pop_front();
+            }
+            self.toast_waiting.push_back(msg);
+            return;
+        }
         self.settle();
         self.toast_after_unlike = None;
         self.toast = Some((msg, -1.0));
+    }
+
+    /// The next waiting plain message, once the toast now up is gone: shown in
+    /// its place. An Undo toast takes the slot itself (see `toast_undo`), so
+    /// waiting messages only ever follow a plain toast's expiry or settling.
+    fn show_next_waiting(&mut self, now: f64, ctx: &egui::Context) {
+        if self.toast.is_some() || self.undo.is_some() {
+            return;
+        }
+        if let Some(msg) = self.toast_waiting.pop_front() {
+            self.toast_after_unlike = None;
+            self.toast = Some((msg, now));
+            ctx.request_repaint();
+        }
     }
 
     /// A toast with an Open folder button that opens `dir`.
@@ -2241,6 +2305,20 @@ impl App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        // A queue row folding away: the removal stands when its fold ends,
+        // even with the queue list off screen, and repaint while it folds.
+        if self.pending_remove.as_ref().is_some_and(|p| Self::fold_p(p.at, now) >= 1.0) {
+            self.settle_pending_remove();
+        }
+        if self.pending_remove.is_some() {
+            ctx.request_repaint();
+        }
+        // Playlist rows folding away on their page: they leave the kept
+        // collection (and their Undo goes up) when the fold ends, even with
+        // the page off screen; the page itself draws them (see `list`).
+        if self.folding_rows.as_ref().is_some_and(|f| Self::fold_p(f.at, now) >= 1.0) {
+            self.settle_folding_rows();
+        }
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -2415,6 +2493,8 @@ impl App {
             if let Some(msg) = self.toast_after_unlike.take() {
                 self.toast = Some((msg, now));
                 ctx.request_repaint();
+            } else {
+                self.show_next_waiting(now, &ctx);
             }
         } else if self.undo.is_some() {
             // Its time runs out even with the window hidden, when nothing else draws.

@@ -1200,6 +1200,7 @@ impl App {
             self.dialog = None;
         }
         self.toast_after_unlike = None;
+        self.toast_waiting.clear();
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;

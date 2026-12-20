@@ -2045,6 +2045,31 @@ pub struct RowSwipeState {
     /// button that did it, for the same sideways-lock accounting as `from`.
     pointer_from: Option<Pos2>,
     button: Option<PointerButton>,
+    /// Letting go short of firing (or a cancel): the offset the row springs back
+    /// from, and when the finger left. `Some` while the spring runs, so the row
+    /// follows it home instead of snapping to its place in one frame.
+    spring: Option<(f32, f64)>,
+}
+
+/// How far a cancelled row swipe springs from, and how long the spring home takes
+/// (written seconds, at the listener's animation speed: `theme::secs`).
+const ROW_SWIPE_SPRING_SECS: f64 = 0.18;
+
+/// The offset a springing row swipe shows at `now`: from `from` home to 0, eased
+/// out. Past the spring it's home (0).
+fn swipe_spring_offset(from: f32, at: f64, now: f64) -> f32 {
+    let p = ((now - at) / theme::secs(ROW_SWIPE_SPRING_SECS)).clamp(0.0, 1.0);
+    from * (1.0 - theme::ease_out(p as f32))
+}
+
+/// Drop any gesture and spring the row home from the offset it has reached.
+fn swipe_spring_home(state: &mut RowSwipeState, now: f64) {
+    let from = state.dx;
+    let had = state.side.is_some() || from.abs() > 0.5;
+    *state = RowSwipeState::default();
+    if had && from.abs() > 0.5 {
+        state.spring = Some((from, now));
+    }
 }
 
 /// Feed one frame of a row swipe: `events` this frame's, `row` the row's rect, `now`
@@ -2060,11 +2085,13 @@ pub struct RowSwipeState {
 /// touch events (the Android AVD) no `Touch::Start` ever sets `state.touch`,
 /// so the pointer feed keys off that latch too, or it would wipe `state`
 /// on every automation press and never lock.
-fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, _now: f64, touch_seen: bool) -> (Option<RowSwipe>, bool) {
+fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, now: f64, touch_seen: bool) -> (Option<RowSwipe>, bool) {
     let mut fired = false;
     let mut locked: Option<RowSwipe> = None;
     for e in events {
         match e {
+            // A new press takes the row: a spring still running is dropped,
+            // and the gesture starts from the row's place.
             egui::Event::PointerMoved(pos) => {
                 // `adb shell input swipe` (and most automation) drives the pointer, not
                 // touch events: a press-held drag that goes sideways is a row swipe too.
@@ -2114,16 +2141,24 @@ fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, 
                     locked = Some(side);
                     let d = *pos - from;
                     fired = side.fired(d.x);
-                    // Keep the locked side for this frame's reveal; the reset is
-                    // the next press's job (the touch feed clears on End instead).
-                    state.dx = 0.0;
+                    if fired {
+                        // The row is gone: no spring. Keep the locked side for
+                        // this frame's reveal; the next press resets it.
+                        state.dx = 0.0;
+                    } else {
+                        // Short of firing: spring home from here.
+                        let at_dx = d.x.clamp(-ROW_SWIPE_MAX, ROW_SWIPE_MAX);
+                        state.dx = at_dx;
+                        swipe_spring_home(state, now);
+                        locked = Some(side);
+                    }
                 } else if state.touch.is_none() && !touch_seen {
-                    *state = RowSwipeState::default();
+                    swipe_spring_home(state, now);
                 }
             }
             egui::Event::PointerGone => {
                 if state.touch.is_none() && !touch_seen {
-                    *state = RowSwipeState::default();
+                    swipe_spring_home(state, now);
                     locked = None;
                 }
             }
@@ -2155,11 +2190,18 @@ fn feed_row_swipe(state: &mut RowSwipeState, events: &[egui::Event], row: Rect, 
                     locked = Some(side);
                     let d = *pos - from;
                     fired = side.fired(d.x);
+                    if fired {
+                        // The row is gone (removed or downloading): no spring.
+                        *state = RowSwipeState::default();
+                    } else {
+                        swipe_spring_home(state, now);
+                    }
+                } else {
+                    swipe_spring_home(state, now);
                 }
-                *state = RowSwipeState::default();
             }
             egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. } => {
-                *state = RowSwipeState::default();
+                swipe_spring_home(state, now);
                 locked = None;
             }
             _ => {}
@@ -2180,6 +2222,10 @@ pub fn row_swipe(ui: &Ui, id: egui::Id, row: Rect) -> (Option<RowSwipe>, bool) {
     }
     let mut state: RowSwipeState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let out = feed_row_swipe(&mut state, &events, row, now, touch_seen);
+    // A spring still running repaints until the row is home.
+    if state.spring.is_some_and(|(_, at)| now - at < theme::secs(ROW_SWIPE_SPRING_SECS)) {
+        ui.ctx().request_repaint();
+    }
     ui.data_mut(|d| d.insert_temp(id, state));
     out
 }
@@ -2187,8 +2233,17 @@ pub fn row_swipe(ui: &Ui, id: egui::Id, row: Rect) -> (Option<RowSwipe>, bool) {
 /// The offset a row at `i` is pulled by this frame, and its locked side: reads the
 /// state [`row_swipe`] kept from the frame before, so the row can follow the finger
 /// while the swipe is read. `(0, None)` when this row isn't the one being swiped.
+/// While a cancelled swipe springs home it reports that spring's offset and side,
+/// so the row slides back instead of snapping.
 pub fn row_swipe_offset(ui: &Ui, id: egui::Id) -> (f32, Option<RowSwipe>) {
     let state: RowSwipeState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    if let Some((from, at)) = state.spring {
+        let now = ui.input(|i| i.time);
+        let dx = swipe_spring_offset(from, at, now);
+        // The side that was pulled, so the reveal stays under the row as it returns.
+        let side = if from > 0.0 { Some(RowSwipe::Remove) } else if from < 0.0 { Some(RowSwipe::Download) } else { None };
+        return (dx, side);
+    }
     (state.dx, state.side)
 }
 
@@ -2376,14 +2431,37 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         (_, Some(by)) => Some(by.clone()),
         (sub, _) => sub,
     };
-    // At a large phone font scale the row is one subtitle line taller (see
-    // `phone_row_extra`), the title wraps to two lines when one would cut it, and the
-    // subtitle wraps under it. At 1.0 both stay on one line exactly as before. The
-    // title's top is one line above its one-line place, so a wrapped title's second
-    // line ends where the one-line title began, above the subtitle.
+    // The title and subtitle sit as one block inside the row: the title above
+    // centre, the subtitle below it, and neither may cross the row's edges.
+    // `title_y` is where the title's galley top goes. The one-line place keeps
+    // the title's bottom `title_h` below that top, ending just above centre.
+    // On a tall phone row (`extra` > 0) the block grows: a wrapped title takes
+    // its lines above that place and the subtitle wraps under it, so the whole
+    // block is centred on `cy` instead of the title starting a line too high.
     let extra = phone_row_extra(ui, &t.title);
     let title_h = ui.ctx().fonts_mut(|f| f.row_height(&theme::semibold(14.5)));
-    let title_y = if sub.is_some() { cy - 18.0 - (extra / 2.0 + title_h) } else { cy - 9.0 };
+    let sub_h = ui.ctx().fonts_mut(|f| f.row_height(&theme::regular(13.0)));
+    // How many title lines this title actually wraps to (1 when it fits).
+    let title_lines = if extra > 0.0 && is_elided(&galley(ui, &t.title, theme::semibold(14.5), title_col, title_w), &t.title) {
+        let rows = if extra > title_h { 3 } else { 2 };
+        let words = galley_wrapped(ui, &t.title, theme::semibold(14.5), title_col, title_w, rows);
+        if is_elided(&words, &t.title) && t.title.split_whitespace().any(|w| ui.fonts_mut(|f| f.layout_no_wrap(w.to_owned(), theme::semibold(14.5), Color32::WHITE).size().x) > title_w) {
+            galley_wrapped_break(ui, &t.title, theme::semibold(14.5), title_col, title_w, 3).rows.len() as f32
+        } else {
+            words.rows.len() as f32
+        }
+    } else {
+        1.0
+    };
+    let sub_is_some = sub.is_some();
+    let title_y = if sub_is_some {
+        // Block: title lines + 2 pt gap + one subtitle line (wrapped subtitles
+        // take a second line below; the row granted exactly that line).
+        let block_h = title_h * title_lines + 2.0 + sub_h;
+        cy - block_h / 2.0
+    } else {
+        cy - title_h * title_lines / 2.0
+    };
     // A downloaded song is marked at the start of its second line (of its only one, with none).
     let marked = crate::downloads::is_listed(t);
     let mark_w = if marked { DOWNLOAD_MARK_W } else { 0.0 };
@@ -2409,7 +2487,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
                 words
             };
             let lines = g.rows.len() as f32;
-            let trect = Rect::from_min_size(pos2(title_x, title_y - (lines - 2.0).max(0.0) * title_h), g.size());
+            let trect = Rect::from_min_size(pos2(title_x, title_y - (lines - title_lines).max(0.0) * title_h), g.size());
             ui.painter().galley(trect.min, g.clone(), title_col);
             if color_ok(title_col) {
                 tip_if_elided(ui, trect, &g, &t.title);
@@ -2428,22 +2506,13 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     }
     if let Some(sub) = &sub {
+        // Below the title wherever it starts: one-line titles keep the subtitle
+        // one line below them, wrapped titles start it after their last line.
+        let title_bot = title_y + title_h * title_lines;
         // Wrapped to two lines in the tall row; one line otherwise. When even two
         // lines cut it ("Simon & Garfunkel • 4.5M plays" at this width), the play
         // count costs more than its room: the artist alone, whole.
         if extra > 0.0 {
-            // Below the title wherever it starts: one-line titles keep the subtitle
-            // one line below them, wrapped titles start it after their last line.
-            let title_bot = title_y + if is_elided(&galley(ui, &t.title, theme::semibold(14.5), title_col, title_room), &t.title) {
-                let rows = if extra > title_h { 3 } else { 2 };
-                let words = galley_wrapped(ui, &t.title, theme::semibold(14.5), title_col, title_room, rows);
-                let lines = if is_elided(&words, &t.title) && t.title.split_whitespace().any(|w| ui.fonts_mut(|f| f.layout_no_wrap(w.to_owned(), theme::semibold(14.5), Color32::WHITE).size().x) > title_room) {
-                    galley_wrapped_break(ui, &t.title, theme::semibold(14.5), title_col, title_room, 3).rows.len() as f32
-                } else {
-                    words.rows.len() as f32
-                };
-                title_h * lines
-            } else { title_h };
             let sub_y = title_bot + 2.0;
             let w = title_w - mark_w;
             let one = galley(ui, sub, theme::regular(13.0), dim, w);
@@ -2462,7 +2531,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
                 linked_text(ui, pos2(x + mark_w, sub_y), sub, &t.artists, theme::regular(13.0), dim, w, acts);
             }
         } else {
-            linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+            linked_text(ui, pos2(x + mark_w, title_bot + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
         }
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
@@ -2562,7 +2631,32 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             ui.painter().circle_filled(slot.center(), 15.0, theme::glass(0.14));
         }
         let (glyph, ink) = if save { (icon::CHECK, theme::text_dim()) } else { (icon::DOWNLOAD, if b.hovered() { theme::text() } else { dim }) };
-        icon_at(ui, slot.center(), glyph, 15.0, ink);
+        if save {
+            // The tick draws itself, as the checkbox's does, instead of the
+            // download arrow swapping for a check in one frame. Keyed on the
+            // row, so a song already saved when the row first shows is simply
+            // ticked; one saved by this tap draws in.
+            let t = theme::anim_bool_linear(ui.ctx(), base.id.with("save-on"), true, 0.3);
+            let tick = theme::ease_out((t - 0.3) / 0.7);
+            if tick > 0.001 {
+                let c = slot.center();
+                let [a, b2, e] = [vec2(-4.5, 0.4), vec2(-1.5, 3.4), vec2(4.5, -3.4)].map(|v| c + v);
+                let (l1, l2) = ((b2 - a).length(), (e - b2).length());
+                let d = tick * (l1 + l2);
+                let points = if d <= l1 { vec![a, a + (b2 - a) * (d / l1)] } else { vec![a, b2, b2 + (e - b2) * ((d - l1) / l2)] };
+                let w = 2.0;
+                let ink = theme::with_alpha(theme::text_dim(), opacity);
+                for end in [points[0], points[points.len() - 1]] {
+                    ui.painter().circle_filled(end, w / 2.0, ink);
+                }
+                ui.painter().add(egui::Shape::line(points, egui::Stroke::new(w, ink)));
+                ui.ctx().request_repaint();
+            } else {
+                icon_at(ui, slot.center(), glyph, 15.0, ink);
+            }
+        } else {
+            icon_at(ui, slot.center(), glyph, 15.0, ink);
+        }
         if b.clicked() && !save && !menu_just_opened(ui.ctx()) {
             acts.push(Action::Download(t.clone()));
         }
@@ -3774,6 +3868,34 @@ mod row_swipe_tests {
         assert_eq!(s.dx, super::ROW_SWIPE_MAX);
         assert_eq!(s.side, Some(RowSwipe::Remove));
         feed_row_swipe(&mut s, &[touch(TouchPhase::Cancel, 500.0, 128.0)], ROW, 0.2, true);
-        assert_eq!((s.dx, s.side), (0.0, None));
+        assert_eq!(s.dx, 0.0);
+        assert_eq!(s.side, None);
+        // The cancel springs home from the offset reached, not a snap.
+        assert_eq!(s.spring, Some((super::ROW_SWIPE_MAX, 0.2)));
+    }
+
+    #[test]
+    fn a_short_swipe_springs_home_and_a_fired_one_does_not() {
+        let mut s = RowSwipeState::default();
+        // Short right swipe (40 pt, under the 72 fire threshold): springs.
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0, true);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 140.0, 128.0)], ROW, 0.1, true);
+        let end = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 140.0, 128.0)], ROW, 0.2, true);
+        assert!(!end.1, "40 pt does not fire");
+        assert_eq!(s.spring.map(|(d, _)| d), Some(40.0));
+        // The spring eases home: at the start it's still out, halfway it's
+        // mostly home, past the spring it's 0.
+        let (from, at) = s.spring.unwrap();
+        assert!((super::swipe_spring_offset(from, at, 0.2) - 40.0).abs() < 0.001);
+        let mid = super::swipe_spring_offset(from, at, 0.2 + crate::theme::secs(0.09));
+        assert!(mid < 40.0 && mid > 0.0, "mid spring at {mid}");
+        assert!(super::swipe_spring_offset(from, at, 0.2 + crate::theme::secs(0.18) + 0.01).abs() < 0.001);
+        // A fired swipe leaves no spring: the row is gone.
+        let mut s = RowSwipeState::default();
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Start, 100.0, 128.0)], ROW, 0.0, true);
+        feed_row_swipe(&mut s, &[touch(TouchPhase::Move, 220.0, 128.0)], ROW, 0.1, true);
+        let end = feed_row_swipe(&mut s, &[touch(TouchPhase::End, 220.0, 128.0)], ROW, 0.2, true);
+        assert!(end.1, "120 pt fires");
+        assert_eq!(s.spring, None);
     }
 }

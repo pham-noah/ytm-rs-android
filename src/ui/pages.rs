@@ -312,13 +312,17 @@ struct ListCtx<'a> {
     movable: bool,
     page: &'a Page,
     own: bool,
+    /// Rows folding away on this page (taken out, leaving when the fold
+    /// ends): the whole-list rows, when the fold started, and its progress,
+    /// drawn folded and inert. `None` when this page has none folding.
+    folding: Option<(Vec<usize>, f64, f32)>,
 }
 
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
-    let ListCtx { sel, find, drag, movable, page, own } = cx;
+    let ListCtx { sel, find, drag, movable, page, own, folding } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
@@ -334,6 +338,27 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     widgets::visible_rows(ui, n, |ui, k| {
         let i = shown.as_ref().map_or(k, |s| s[k]);
         let t = &tracks[i];
+        // A row folding away (taken out, leaving when its fold ends): drawn
+        // folded and fading, inert -- no grip, no menu, no click -- with its
+        // stride shrunk so the rows below close up into its place.
+        if let Some((fold_rows, _, e)) = &folding
+            && fold_rows.contains(&i)
+        {
+            let stride = widgets::phone_stride(ui);
+            let gap_y = ui.spacing().item_spacing.y;
+            let h = (stride - gap_y) * (1.0 - *e);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            ui.spacing_mut().item_spacing.y = gap_y;
+            ui.scope(|ui| {
+                ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                ui.set_opacity(1.0 - *e);
+                let o = RowOpts { remove: None, ..rows.opts(liked, t, number(i, t), show_album) };
+                let _ = track_row(ui, t, &o, acts);
+            });
+            ui.ctx().request_repaint();
+            return;
+        }
         // Keyed on the song as well as the place: a song's open menu closes when the order
         // changes under it, instead of turning into another song's.
         ui.push_id(&t.id, |ui| {
@@ -1490,7 +1515,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own }, acts);
+    // Rows of this playlist folding away right now (taken out, leaving when
+    // the fold ends): drawn shrunk and inert by `list`.
+    let folding_now = app.folding_rows.as_ref().filter(|f| f.id == *id).map(|f| (f.rows.clone(), f.at, super::App::fold_p(f.at, now)));
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, folding: folding_now }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -1834,7 +1862,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h);
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, folding: None }, &mut app.actions);
         }
         LibTab::Uploads => {
             // The pills, and the find box under them where it has the whole width: sharing
@@ -1882,7 +1910,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
-            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, folding: None }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_playlists::draw(app, ui, &rows) {
@@ -1975,7 +2003,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
                 return;
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, folding: None }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
@@ -2006,7 +2034,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, folding: None }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }

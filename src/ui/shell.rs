@@ -2822,6 +2822,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
         let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
         let queue = &queue_state.entries;
+        let pending = app.pending_remove.clone();
         widgets::note_queue_len(ui.ctx(), queue.len(), queue_state.index);
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
@@ -2838,6 +2839,29 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let entry = &queue[i];
             let t = &entry.track;
             let current = i == start && has_current;
+            // The row folding away (taken out, removal pending): it draws
+            // folded and fading, takes no grip, swipe or click, and its
+            // stride shrinks with it so the rows below close up. At scale
+            // 1.0 (animations off) there is no pending row at all.
+            let folding = pending.as_ref().filter(|p| p.index == i && p.id == t.id && p.jam_id == entry.jam_id().map(str::to_owned));
+            if let Some(p) = folding {
+                let now = ui.input(|i2| i2.time);
+                let e = super::App::fold_p(p.at, now);
+                let stride = widgets::phone_stride(ui);
+                let gap_y = ui.spacing().item_spacing.y;
+                let h = (stride - gap_y) * (1.0 - e);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+                ui.spacing_mut().item_spacing.y = gap_y;
+                ui.scope(|ui| {
+                    ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    ui.set_opacity(1.0 - e);
+                    let o = widgets::RowOpts { current: false, added: None, remove: None, queue_remove: None, bare: on_phone, ..rows.opts(liked, t, None, false) };
+                    widgets::track_row(ui, t, &o, acts);
+                });
+                ui.ctx().request_repaint();
+                return;
+            }
             if movable && !current {
                 row_drag::grip_entry(ui, drag, list, i, entry);
             }

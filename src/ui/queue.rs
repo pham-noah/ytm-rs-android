@@ -144,7 +144,7 @@ pub struct Queue {
 /// Smart shuffle mixes one song in after every this many.
 const MIX_EVERY: usize = 3;
 
-/// The queue as it was before a removal or a clear, for Undo: it comes back only onto
+/// The queue as it was before a change, for Undo: it comes back only onto
 /// the queue that change left, untouched since.
 pub struct Saved {
     entries: Vec<Entry>,
@@ -158,6 +158,21 @@ pub struct Saved {
     /// Pages of the playlist it was filling from that came in since (and whether more
     /// were to come): they join it as it comes back.
     pages: Vec<(Vec<Entry>, bool)>,
+}
+
+/// A queue row taken out but not yet gone: it folds away in its list first
+/// (see `App::pending_remove`), then the removal stands. Keyed on the song
+/// and its queue-row identity, so a queue that changes under it drops it.
+#[derive(Clone, PartialEq)]
+pub struct PendingRemove {
+    /// The queue index the row held when it was taken out.
+    pub index: usize,
+    /// The song it held (id-checked before the removal stands).
+    pub id: String,
+    /// Its queue-row identity as queued (jam id), checked like the id.
+    pub jam_id: Option<String>,
+    /// When it was taken out (egui time): the fold runs from here.
+    pub at: f64,
 }
 
 type Fingerprint = (Vec<(String, Option<String>, Option<Arc<Row>>)>, Option<usize>);
@@ -504,6 +519,16 @@ impl Queue {
             self.index = Some(cur - 1);
         }
         Some(self.left(before))
+    }
+
+    /// The pending fold for row `i`, if it is still the song it was taken out
+    /// as: its id and queue-row identity must still match, and it must not be
+    /// the song playing (which can never be taken out).
+    pub fn pending_at(&self, pending: &PendingRemove) -> bool {
+        pending.index < self.entries.len()
+            && Some(pending.index) != self.index
+            && self.entries[pending.index].track.id == pending.id
+            && self.entries[pending.index].jam_id() == pending.jam_id.as_deref()
     }
 
     /// Everything but the song playing goes, the songs played before it too, and a

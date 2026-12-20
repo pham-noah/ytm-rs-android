@@ -84,11 +84,21 @@ impl App {
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
     }
 
-    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
-    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
-    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
+    /// A song unticked in the Add to playlist dialog: out of playlist `id`, folding
+    /// away on its page first as rows taken out there are, and out of YouTube Music
+    /// once the Undo is gone. The playlist not kept here whole, or the song not in
+    /// what's kept, it goes by the song at once (nothing to fold).
     pub(super) fn untick(&mut self, id: String, track: &Track) {
         let whole = self.lists.get(&id).is_some_and(|o| o.complete);
+        if whole && !crate::theme::anim_off() {
+            if let Some(rows) = self.lists.get(&id).map(|o| (0..o.c.tracks.len()).filter(|&i| o.c.tracks[i].id == track.id).collect::<Vec<_>>()) {
+                if !rows.is_empty() {
+                    // Fold (and settle) exactly as a page removal does.
+                    self.remove_playlist_rows(id, &rows);
+                    return;
+                }
+            }
+        }
         let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
             Some(c) => {
                 let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();

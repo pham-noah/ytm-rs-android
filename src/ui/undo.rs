@@ -52,8 +52,12 @@ pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
 
 impl App {
     pub(super) fn toast_undo(&mut self, msg: impl Into<String>, undo: Undo) {
+        // An Undo toast takes the slot at once: whatever was up is settled
+        // (its Undo stands), and plain messages waiting behind it stay queued
+        // behind this one instead of being lost.
         self.toast = None;
         self.settle();
+        self.toast_after_unlike = None;
         self.toast = Some((msg.into(), -1.0));
         self.undo = Some(undo);
     }
@@ -78,11 +82,14 @@ impl App {
     }
 
     /// The same, waited for: the app closing, or signing out or switching channel,
-    /// can't leave it to go after.
+    /// can't leave it to go after. Waiting plain messages go with the toast:
+    /// they were said under the old account's Undo regime and nobody's there
+    /// to read them under the new one.
     pub(super) fn settle_now(&mut self) {
         if self.undo.is_some() {
             self.toast = None;
         }
+        self.toast_waiting.clear();
         if let Some(req) = self.take_undo_request() {
             self.backend.request_now(req);
         }

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::backend::{LinkUse, Req, UnlikeVersions};
 use crate::link::Link;
 use crate::model::{Target, Track};
+use crate::theme;
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
@@ -198,6 +199,7 @@ impl App {
                 if i >= self.queue.entries.len() {
                     return;
                 }
+                self.cancel_pending_remove();
                 self.drop_pending_play();
                 self.queue.index = Some(i);
                 self.queue.drop_explicit();
@@ -205,12 +207,10 @@ impl App {
                 self.play_current();
             }
             Action::QueueRemove(i) => {
-                if let Some(saved) = self.queue.remove(i) {
-                    self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
-                    self.prefetch_next();
-                }
+                self.remove_queue_row(i);
             }
             Action::QueueNext(i) => {
+                self.cancel_pending_remove();
                 if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
@@ -219,12 +219,14 @@ impl App {
                 self.toast(crate::tr!("status-playing-next"));
             }
             Action::QueueClear => {
+                self.cancel_pending_remove();
                 if let Some(saved) = self.queue.clear() {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                self.cancel_pending_remove();
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
                 let entry = super::jam::host_entry(self, track, false);
@@ -233,6 +235,7 @@ impl App {
                 self.prefetch_next();
             }
             Action::QueueMove { from, gap, id, entry } => {
+                self.cancel_pending_remove();
                 let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.jam_id() == entry.as_deref());
                 if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
@@ -497,22 +500,117 @@ impl App {
         }
     }
 
-    /// Take `rows` (each with its `setVideoId`) out of kept playlist `playlist`.
-    fn remove_playlist_rows(&mut self, playlist: String, rows: &[usize]) {
+    /// Take `rows` (each with its `setVideoId`) out of kept playlist `playlist`:
+    /// they fold away on their page first (recorded here, settled by
+    /// `settle_folding_rows`), and YouTube Music is told once the Undo is gone,
+    /// as before. With animations off they leave at once, as they always did.
+    pub(super) fn remove_playlist_rows(&mut self, playlist: String, rows: &[usize]) {
         let Some(c) = self.lists.collection_mut(&playlist) else { return };
         let items: Vec<(String, String)> = rows.iter().map(|&i| (c.tracks[i].id.clone(), c.set_ids[i].clone().unwrap_or_default())).collect();
         let taken = lists::taken(c, rows);
-        // Optimistic: drop the rows now. YouTube Music is told once the Undo is gone,
-        // and the playlist reloads when it confirms.
-        c.remove_rows(rows);
         log::debug!("list {playlist}: removing {} entries", items.len());
         self.lists.edits.remove(&playlist, &items);
-        self.sync_card_count(&playlist);
         // Picks are by row number.
         if self.page_list() == Some(playlist.as_str()) {
             self.selection.clear();
         }
-        self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id: playlist, rows: taken });
+        if theme::anim_off() {
+            if let Some(c) = self.lists.collection_mut(&playlist) {
+                c.remove_rows(rows);
+            }
+            self.sync_card_count(&playlist);
+            self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id: playlist, rows: taken });
+            return;
+        }
+        // One fold at a time: settle the last on the spot first.
+        self.settle_folding_rows();
+        let mut rows_sorted = rows.to_vec();
+        rows_sorted.sort_unstable();
+        rows_sorted.dedup();
+        self.folding_rows = Some(super::FoldingRows {
+            id: playlist.clone(),
+            taken,
+            rows: rows_sorted,
+            at: self.last_frame,
+        });
+        self.sync_card_count(&playlist);
+    }
+
+    /// Playlist rows folding away whose fold has ended (or a second removal
+    /// settling the last on the spot): they leave the kept collection now,
+    /// and their Undo toast goes up. If the collection they came from is
+    /// gone (unloaded meanwhile), the Undo still stands by the song.
+    pub(super) fn settle_folding_rows(&mut self) {
+        let Some(f) = self.folding_rows.take() else { return };
+        if let Some(c) = self.lists.collection_mut(&f.id) {
+            c.remove_rows(&f.rows);
+        }
+        self.sync_card_count(&f.id.clone());
+        self.toast_undo(crate::tr!("status-removed-playlist"), super::undo::Undo::Removal { id: f.id, rows: f.taken });
+    }
+
+    /// How long a taken-out row folds away before the removal stands, written
+    /// seconds (at the listener's animation speed; with animations off it's
+    /// already gone -- see `fold_p`).
+    pub(super) const FOLD_SECS: f64 = 0.22;
+
+    /// Fold progress for a row taken out at `at`: 0..=1, eased. Animations off:
+    /// done at once, so every caller just removes.
+    pub(super) fn fold_p(at: f64, now: f64) -> f32 {
+        if theme::anim_off() {
+            return 1.0;
+        }
+        let p = ((now - at) / theme::secs(Self::FOLD_SECS)).clamp(0.0, 1.0) as f32;
+        1.0 - (1.0 - p).powi(3)
+    }
+
+    /// Take queue row `i` out: it folds away in the queue list first, then the
+    /// removal stands with its Undo toast (`settle_pending_remove`). The fold
+    /// is one at a time -- a second removal settles this one on the spot.
+    /// With animations off there is no fold to wait for.
+    fn remove_queue_row(&mut self, i: usize) {
+        if i >= self.queue.entries.len() || Some(i) == self.queue.index {
+            return;
+        }
+        self.settle_pending_remove();
+        if theme::anim_off() {
+            if let Some(saved) = self.queue.remove(i) {
+                self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
+                self.prefetch_next();
+            }
+            return;
+        }
+        let entry = &self.queue.entries[i];
+        let now = self.last_frame;
+        // egui time of the frame this runs in (actions run inside `logic`,
+        // before the frame's input time is read elsewhere): `last_frame`
+        // carries the previous frame's, close enough for a 0.22 s fold.
+        self.pending_remove = Some(super::queue::PendingRemove {
+            index: i,
+            id: entry.track.id.clone(),
+            jam_id: entry.jam_id().map(str::to_owned),
+            at: now,
+        });
+    }
+
+    /// A pending queue removal whose fold has ended, or whose row is no
+    /// longer the song it was taken out as (the queue changed under it):
+    /// the removal stands if the row still matches, and is dropped if not.
+    /// Called once a frame from `logic`, before anything draws.
+    pub(super) fn settle_pending_remove(&mut self) {
+        let Some(p) = self.pending_remove.take() else { return };
+        if self.queue.pending_at(&p) {
+            if let Some(saved) = self.queue.remove(p.index) {
+                self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
+                self.prefetch_next();
+            }
+        }
+    }
+
+    /// Drop a pending queue removal without removing: the queue changed out
+    /// from under it (a jump, a move, a clear, a new queue), so the row stays.
+    pub(super) fn cancel_pending_remove(&mut self) {
+        self.pending_remove = None;
     }
 
     /// What a play from this page plays from: play buttons and rows live on the page they play from.
