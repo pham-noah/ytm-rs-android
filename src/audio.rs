@@ -798,7 +798,7 @@ impl AudioHandle {
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
     /// there.
     pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize) {
-        self.status.reverb.set(amount, room);
+        self.status.reverb.set_over(amount, room, 0, false);
     }
 
     /// Takes effect at once.
