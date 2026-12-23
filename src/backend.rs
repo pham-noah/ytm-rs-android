@@ -34,7 +34,8 @@ pub enum Req {
     Home(Option<String>),
     HomeMore(String),
     MoreQuickPicks(String),
-    Explore(Vec<String>),
+    /// Explore, for the listener's own artists, with the charts of a country picked there.
+    Explore(Vec<String>, Option<String>),
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Search(String),
@@ -186,7 +187,7 @@ impl Req {
         match self {
             Req::Home(_) | Req::HomeMore(_) => crate::tr!("settings-home"),
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
-            Req::Explore(_) => crate::tr!("nav-explore"),
+            Req::Explore(..) => crate::tr!("nav-explore"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
@@ -305,6 +306,10 @@ pub struct Explore {
     pub new_albums: Vec<Card>,
     pub charts: Vec<Card>,
     pub top: Vec<Track>,
+    /// The countries the charts can be for, each with whether these are its.
+    pub countries: Vec<(String, bool)>,
+    /// The country it was asked for with, so an older answer can't replace a newer pick's.
+    pub asked: Option<String>,
     /// Moods & genres: the categories it opens.
     pub moods: Vec<ytm::MoodGroup>,
 }
@@ -1658,7 +1663,7 @@ impl Backend {
                     let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }
                 }
-                Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
+                Req::Explore(preferred_artists, country) => self.explore(&preferred_artists, country, me).await?,
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
                 Req::Search(query) => self.search(query, me).await?,
                 Req::SearchSignedOut(query) => self.search(query, false).await?,
@@ -2236,14 +2241,16 @@ impl Backend {
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and
     /// Moods & genres.
-    async fn explore(&self, preferred_artists: &[String], me: bool) -> anyhow::Result<Resp> {
+    async fn explore(&self, preferred_artists: &[String], country: Option<String>, me: bool) -> anyhow::Result<Resp> {
         let api = &*self.api;
-        let (charts, new, moods) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me), ytm::moods(api, me));
+        let (charts, new, moods) = tokio::join!(ytm::charts(api, country.as_deref()), ytm::new_albums(api, me), ytm::moods(api, me));
         let charts = charts?;
         Ok(Resp::Explore(Explore {
             new_albums: popular_new_albums(&new.unwrap_or_default(), &charts.artists, preferred_artists),
             charts: charts.playlists,
             top: charts.top,
+            countries: charts.countries,
+            asked: country,
             moods: moods.unwrap_or_default(),
         }))
     }
