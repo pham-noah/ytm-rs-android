@@ -14,6 +14,7 @@ mod colorpick;
 mod comments;
 mod related;
 mod theme_store;
+mod theme_updates;
 mod dev;
 mod dialogs;
 mod find;
@@ -369,6 +370,8 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
+    /// Installed themes with a newer version, asked about once after a launch.
+    ThemeUpdates(Vec<theme_updates::Update>),
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -1362,7 +1365,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: Default::default(),
+            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen"))),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -2544,6 +2547,7 @@ impl App {
         self.sync_scrobbles();
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
+        self.tick_themes(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),
             // Autoplay moved on from it, say: its play button starts it again.
@@ -3138,6 +3142,7 @@ impl eframe::App for App {
         if let Some(v) = &self.update.seen {
             storage.set_string("update_seen", v.clone());
         }
+        storage.set_string("theme_updates_seen", self.themes.updates.seen_text());
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));

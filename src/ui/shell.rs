@@ -3083,7 +3083,7 @@ mod tests {
     /// open sidebar has it at its top already (#414).
     #[test]
     fn the_apps_name_shows_once() {
-        let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
+        let bar: &crate::preset::TopBarLook = &serde_json::from_str(r#"{"logo_text": "YouTube Music", "logo_in_bar": true}"#).unwrap();
         assert!(logo_in_bar(bar, true, 1200.0));
         assert!(!logo_in_bar(bar, false, 1200.0));
         assert!(!logo_in_bar(bar, true, 500.0));

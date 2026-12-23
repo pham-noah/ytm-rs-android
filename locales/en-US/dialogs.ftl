@@ -7,6 +7,18 @@ dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
 dialog-delete-upload-title = Delete upload?
 dialog-delete-upload = Delete upload
+# After a launch, when installed themes have a newer version. { $name }: the theme's name.
+dialog-theme-update-title = Update { $name }?
+dialog-theme-update-body = A new version of this theme is out. Your settings stay as they are.
+# { $text }: what the theme's creator wrote about the new version.
+dialog-theme-update-changelog = What's new: { $text }
+dialog-theme-updates-title = Theme updates
+dialog-theme-update = Update
+dialog-theme-update-all = Update all
+dialog-theme-updates-later = Not now
+# In place of a theme's Update button.
+dialog-theme-updating = Updating…
+dialog-theme-updated = Updated
 dialog-name = Name
 dialog-my-playlist = My playlist
 dialog-search-playlists = Search your playlists

@@ -658,6 +658,29 @@ fn tray_click_due(ctx: &egui::Context, at: std::time::Instant, wait: std::time::
     left.is_zero()
 }
 
+/// Whether a tray click at `now` shows or hides the window: not within `wait` (the
+/// double-click time) of the `last` one that did, so a double-click does it only once.
+fn tray_click_toggles(last: &mut Option<std::time::Instant>, now: std::time::Instant, wait: std::time::Duration) -> bool {
+    if last.is_some_and(|at| now.saturating_duration_since(at) <= wait) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// The update to open the window about now: not over a dialog (`open`), which one press of
+/// Escape would close along with it, but once that's closed.
+fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>, open: bool) -> Option<String> {
+    use crate::update::State;
+    match state {
+        _ if announced || open => None,
+        State::Ready { version, .. } => Some(version.clone()),
+        // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+        State::Available { version, .. } if seen != Some(version) => Some(version.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,5 +746,20 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+
+    #[test]
+    fn an_update_waits_for_the_dialog_on_screen() {
+        use crate::update::State;
+        let ready = State::Ready { version: "9.0.0".into(), installer: Default::default() };
+        let available = State::Available { version: "9.0.0".into(), url: String::new() };
+        for state in [&ready, &available] {
+            assert_eq!(to_announce(state, false, None, true), None);
+            assert_eq!(to_announce(state, false, None, false).as_deref(), Some("9.0.0"));
+            assert_eq!(to_announce(state, true, None, false), None);
+        }
+        assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
+        assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
+        assert_eq!(to_announce(&State::Checking, false, None, false), None);
     }
 }
