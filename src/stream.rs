@@ -256,6 +256,17 @@ impl Shared {
         self.inner).blocks.iter().all(Option::is_some)
     }
 
+    /// Whether the download was stopped (the song skipped or replaced).
+    pub fn cancelled(&self) -> bool {crate::sync::lock(&
+        self.inner).cancelled
+    }
+
+    /// One block, for other modules' tests.
+    #[cfg(test)]
+    pub fn put_for_test(&self, idx: usize, data: bytes::Bytes) {
+        self.put(idx, data);
+    }
+
     /// How much of the song's start is in memory, unbroken: reading that far won't wait
     /// on the download. (Estimated from its bytes, outside HLS.)
     pub fn head_in_memory(&self) -> Duration {
@@ -390,6 +401,8 @@ impl Shared {
             }
         }
         if inner.windowed && !inner.wants.is_empty() {
+            // The first stays: a seek's new decoder opens on it, and shouldn't have to fetch it
+            // again.
             for i in 0..inner.blocks.len() {
                 if inner.blocks[i].is_some() && !inner.in_window(i) {
                     inner.blocks[i] = None;
@@ -1482,6 +1495,19 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(super::StreamReader::new(shared.clone()).block_at(0).unwrap(), b"x"[..]);
         }
+    }
+
+    #[test]
+    fn a_long_song_keeps_its_start_for_the_next_seeks_decoder() {
+        let shared = super::Shared::segmented((0..200).map(|i| i as f64 * 7.0).collect(), 1_400_000, None, false);
+        let mut reader = super::StreamReader::new(shared.clone());
+        for i in 0..100 {
+            shared.put(i, bytes::Bytes::from_static(b"x"));
+            reader.block_at(i).unwrap();
+        }
+        let held: Vec<usize> = shared.inner.lock().unwrap().blocks.iter().enumerate().filter(|(_, b)| b.is_some()).map(|(i, _)| i).collect();
+        assert_eq!(held[0], 0);
+        assert!(held[1] > 80, "only what's near the reader is kept besides: {held:?}");
     }
 
     #[tokio::test]
