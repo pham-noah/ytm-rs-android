@@ -755,6 +755,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.fill = None;
     // The host's queue, in the host's order.
     app.queue.clear_shuffle();
+    app.queue.chips.clear();
     app.play_pending = None;
     app.queue_pending.clear();
     app.jam.play_now = state.play_now;

@@ -3357,7 +3357,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         divider(ui);
         let label = tr!("settings-skip-translation");
         setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
-            translation_exceptions(ui, label, &mut app.lyric_prefs);
+            language_exceptions(ui, label, &mut app.lyric_prefs.skip_translation);
         });
         divider(ui);
         // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
