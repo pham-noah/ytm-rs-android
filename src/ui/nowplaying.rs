@@ -327,24 +327,19 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let wide = content_wide(ui.ctx(), content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
-    // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
-    let hide = look.now_playing.header_autohide && app.fullscreen;
-    let moved_id = egui::Id::unique("np-pointer-moved");
-    if hide {
-        let moving = ui.input(|i| i.pointer.delta() != Vec2::ZERO || !i.events.is_empty());
-        if moving {
-            ui.ctx().data_mut(|d| d.insert_temp(moved_id, now));
-        }
-    }
-    let quiet = hide && now - ui.ctx().data(|d| d.get_temp::<f64>(moved_id)).unwrap_or(now) > 2.5;
+    // Full screen's header leaves until the pointer moves, and in some themes slides away as it
+    // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
+    // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
+    let near = [header.expand(24.0), song_video_switch_at(app, ui, header).0];
+    let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
+    // Not on what's under now playing: the page's own top bar is in the same place.
+    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|f| f.layer_id == ui.layer_id() && near.iter().any(|r| r.contains_rect(f.rect)));
+    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
     let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
-    let header = header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header)));
+    let header = if look.now_playing.header_autohide { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
     // A phone's lyrics page has the song on it already, beside the words; a bar repeating
     // it at the top only fought the switch for the same strip.
     super::mobile::np_header(app, ui, header, &track, false);
-    if hide && !quiet {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-    }
     if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
     }
@@ -377,6 +372,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
     let lyrics_menu = app.np_tab == NpTab::Lyrics && (!no_lyrics || app.lyrics.is_some());
+    // Once it's gone its buttons are too: a tap where one was only brings it back. They're there
+    // again from the first frame it's coming back, for a Tab that lands on one.
+    if quiet && shown_header <= 0.02 {
+        return;
+    }
+    ui.multiply_opacity(shown_header);
     // With the app's own title bar these go in the notches. While now playing closes the
     // notch is the page's again (the account button): they don't come back to the header
     // meanwhile.
@@ -386,6 +387,33 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         }
         return;
     }
+}
+
+/// Whether full screen's header has left: nothing has moved for as long as the pointer takes to
+/// hide. While something holds it (`held`) it stays, and then for that long again.
+fn header_quiet(ctx: &egui::Context, fullscreen: bool, held: bool, now: f64) -> bool {
+    let id = egui::Id::unique("np-header-still-since");
+    let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_down() || !i.events.is_empty());
+    let since = ctx.data(|d| d.get_temp::<f64>(id)).filter(|_| fullscreen && !held && !moved).unwrap_or_else(|| {
+        ctx.data_mut(|d| d.insert_temp(id, now));
+        now
+    });
+    let left = 2.5 - (now - since);
+    if fullscreen && !held && left > 0.0 {
+        // An idle window draws nothing more by itself: come back when it's time.
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left + 0.02));
+    }
+    left <= 0.0
+}
+
+// Don't open the controls on the way up to Song/Video. Once open, their buttons
+// must stay reachable even where the switch used to be.
+fn extras_hovered(pointer: Option<egui::Pos2>, near: Rect, switch_at: Option<Rect>, open: bool) -> bool {
+    pointer.is_some_and(|p| near.contains(p) && (open || switch_at.is_none_or(|s| !s.intersects(near) || p.x > s.right() + 8.0)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // macOS: past the traffic lights, which stay over now playing.
@@ -420,6 +448,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
+    header
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -2859,6 +2888,49 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_screens_header_leaves_once_nothing_moves_or_holds_it() {
+        let ctx = egui::Context::default();
+        let quiet = |now: f64, fullscreen: bool, held: bool, events: Vec<egui::Event>| {
+            let mut quiet = false;
+            let raw = egui::RawInput { time: Some(now), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| quiet = super::header_quiet(ui.ctx(), fullscreen, held, now));
+            out.textures_delta.clear();
+            quiet
+        };
+        let moved = |x: f32| vec![egui::Event::PointerMoved(egui::pos2(x, 300.0))];
+        // Never in a window, and a full wait from when full screen starts.
+        assert!(!quiet(0.0, false, false, vec![]));
+        assert!(!quiet(9.0, false, false, vec![]));
+        assert!(!quiet(11.0, true, false, vec![]));
+        assert!(quiet(11.6, true, false, vec![]));
+        // A move brings it back at once, a key too.
+        assert!(!quiet(20.0, true, false, moved(5.0)));
+        assert!(!quiet(22.0, true, false, vec![]));
+        assert!(quiet(22.6, true, false, vec![]));
+        let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        assert!(!quiet(30.0, true, false, vec![tab]));
+        // Held (a menu's open, the pointer's on it), it stays, and for a full wait after.
+        assert!(!quiet(40.0, true, true, vec![]));
+        assert!(!quiet(42.0, true, false, vec![]));
+        assert!(quiet(42.6, true, false, vec![]));
+    }
+
+    #[test]
+    fn hovering_the_switch_does_not_open_the_controls_but_open_tabs_stay_reachable() {
+        use egui::{Rect, pos2, vec2};
+        let switch = Rect::from_min_size(pos2(390.0, 6.0), vec2(170.0, 44.0));
+        let near = Rect::from_min_max(pos2(360.0, 0.0), pos2(850.0, 70.0));
+        let hovered = |x, y, open| super::extras_hovered(Some(pos2(x, y)), near, Some(switch), open);
+        assert!(!hovered(500.0, 60.0, false));
+        assert!(!hovered(500.0, 15.0, false));
+        assert!(hovered(810.0, 15.0, false));
+        assert!(hovered(500.0, 15.0, true));
+        assert!(!hovered(500.0, 100.0, true));
+        assert!(super::extras_hovered(Some(switch.center()), near, None, false));
+        assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
+    }
+
     #[test]
     fn quality_pill_keeps_clear_of_the_song_video_switch() {
         use egui::{Rect, pos2, vec2};
