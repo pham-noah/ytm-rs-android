@@ -403,7 +403,7 @@ impl Shared {
         if inner.windowed && !inner.wants.is_empty() {
             // The first stays: a seek's new decoder opens on it, and shouldn't have to fetch it
             // again.
-            for i in 0..inner.blocks.len() {
+            for i in 1..inner.blocks.len() {
                 if inner.blocks[i].is_some() && !inner.in_window(i) {
                     inner.blocks[i] = None;
                 }

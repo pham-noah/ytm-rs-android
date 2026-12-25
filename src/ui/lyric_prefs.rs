@@ -121,8 +121,11 @@ impl Prefs {
         storage.set_string("lyric_weight", self.weight.map_or("", Weight::key).to_owned());
         storage.set_string("lyric_deco_scale", format!("{:.2}", self.deco_scale));
         storage.set_string("lyric_look", self.look.clone().unwrap_or_default());
-        storage.set_string("lyric_song_offsets", serde_json::to_string(&self.song_offsets).unwrap_or_default());
-        let pins: HashMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
+        // Sorted, so the same settings always save as the same text (a `HashMap`'s order
+        // changes from run to run, which would rewrite the file with nothing changed).
+        let offsets: BTreeMap<&String, &f32> = self.song_offsets.iter().collect();
+        storage.set_string("lyric_song_offsets", serde_json::to_string(&offsets).unwrap_or_default());
+        let pins: BTreeMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());
     }
 
