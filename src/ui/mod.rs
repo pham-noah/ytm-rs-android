@@ -562,6 +562,8 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
+    /// Settings > Playback > Add to queue plays next: added songs go ahead of the rest.
+    queue_up_next: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -1408,6 +1410,7 @@ impl App {
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
@@ -3067,6 +3070,7 @@ impl eframe::App for App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("queue_up_next", b(self.queue_up_next));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.unplayed_only));
         storage.set_string("youtube_links", b(self.youtube_links));

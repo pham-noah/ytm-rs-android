@@ -2822,6 +2822,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-queue-up-next"), Some(tr!("settings-queue-up-next-desc")), |ui| {
+            toggle(ui, &mut app.queue_up_next, tr!("settings-queue-up-next"));
+        });
+        divider(ui);
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
         ui.add_enabled_ui(!app.crossfade, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
