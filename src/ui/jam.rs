@@ -350,7 +350,7 @@ fn on_event(app: &mut App, e: Event) {
             sync(app);
         }
         Event::Req { from, name, cmd } => {
-            log::info!("jam: {name} asks {cmd:?}");
+            log::info!("jam: a guest asks to {}", if cmd.is_control() { "control playback" } else { "add a song" });
             host_request(app, from, name, cmd);
         }
         Event::Notice(m) => {
@@ -515,7 +515,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             return;
         }
         let Some(right_away) = host_takes(&app.jam, &from, &cmd, upcoming(app)) else {
-            log::info!("jam: {name}'s song not taken: adding is off or their songs waiting reached the cap");
+            log::info!("jam: a guest's song not taken: adding is off or their songs waiting reached the cap");
             return;
         };
         now = right_away;
