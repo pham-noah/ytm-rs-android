@@ -240,6 +240,7 @@ mod tests {
             ("lyric_song_offsets", "{\"song\":0.5}"),
             ("mini_x11", "1"),
             ("account_cache", "{\"name\":\"Me\"}"),
+            ("recent_searches", "[\"quiet song\"]"),
             ("session", "secret"),
             ("window", "(maximized:true)"),
             ("download_dir", "D:\\Music"),
@@ -249,7 +250,7 @@ mod tests {
             ("remote_enabled", "1"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "session", "window", "download_dir", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11"] {
+        for kept_out in ["account_cache", "recent_searches", "session", "window", "download_dir", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
