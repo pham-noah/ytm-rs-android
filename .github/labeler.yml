@@ -33,7 +33,6 @@
 # hub: src/discord_data.rs
 # hub: src/lib.rs
 # hub: src/sync.rs
-# hub: src/ui/mini/swipe.rs
 # hub: src/ui/mobile.rs
 
 # A single glob lets a PR change both the guide and locale files.
