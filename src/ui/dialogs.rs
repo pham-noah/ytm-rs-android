@@ -1185,33 +1185,6 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
     }
 }
 
-/// A question that isn't about deleting anything, as a modal card with its answer in the
-/// accent: Some(true) yes, Some(false) cancel, None still open.
-fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
-    let id = egui::Id::unique("confirm-question");
-    widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
-        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(18.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
-            ui.add_space(22.0);
-            let (ok, _, cancel) = dialog_buttons(ui, label, None, true, accent);
-            (ok, cancel)
-        }).inner
-    });
-    let (ok, cancel) = modal.inner;
-    if ok {
-        Some(true)
-    } else if cancel || modal.should_close() {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 /// Whether `modal` was closed without an answer. Escape is for the one on top only: under
 /// another, it stays.
 fn dismissed<T>(modal: &egui::ModalResponse<T>) -> bool {

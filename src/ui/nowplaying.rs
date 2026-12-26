@@ -383,7 +383,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         if app.np_open {
             notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, switch_at);
         }
-        return;
+    } else {
+        classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, switch_at);
     }
 }
 
@@ -406,12 +407,13 @@ fn header_quiet(ctx: &egui::Context, fullscreen: bool, held: bool, now: f64) -> 
 
 // Don't open the controls on the way up to Song/Video. Once open, their buttons
 // must stay reachable even where the switch used to be.
+#[cfg(test)]
 fn extras_hovered(pointer: Option<egui::Pos2>, near: Rect, switch_at: Option<Rect>, open: bool) -> bool {
     pointer.is_some_and(|p| near.contains(p) && (open || switch_at.is_none_or(|s| !s.intersects(near) || p.x > s.right() + 8.0)))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
+fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) {
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // macOS: past the traffic lights, which stay over now playing.
@@ -428,7 +430,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
-        options_menu(app, ui, &heard, lyrics_menu, false);
+        options_menu(app, ui, heard, lyrics_menu, false);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
@@ -446,7 +448,6 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
-    header
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the

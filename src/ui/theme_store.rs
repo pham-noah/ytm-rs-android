@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::theme_updates::Updates;
-use super::{App, Dialog};
+use super::App;
 use crate::preset::{self, InstallError};
 use crate::themes_site::{self, Card, FetchError, Version};
 

@@ -2617,7 +2617,7 @@ impl App {
                 self.toast = Some((msg, now));
                 ctx.request_repaint();
             } else {
-                self.show_next_waiting(now, &ctx);
+                self.show_next_waiting(now, ctx);
             }
         } else if self.undo.is_some() {
             // Its time runs out even with the window hidden, when nothing else draws.

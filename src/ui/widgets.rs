@@ -1330,6 +1330,7 @@ pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
 }
 
 /// A menu whose open state is the caller's `open`, in the theme's look.
+#[cfg(test)]
 pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> egui::Popup<'a> {
     egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style()))
 }

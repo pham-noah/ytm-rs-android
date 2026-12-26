@@ -601,11 +601,11 @@ impl App {
     /// Called once a frame from `logic`, before anything draws.
     pub(super) fn settle_pending_remove(&mut self) {
         let Some(p) = self.pending_remove.take() else { return };
-        if self.queue.pending_at(&p) {
-            if let Some(saved) = self.queue.remove(p.index) {
-                self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
-                self.prefetch_next();
-            }
+        if self.queue.pending_at(&p)
+            && let Some(saved) = self.queue.remove(p.index)
+        {
+            self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
+            self.prefetch_next();
         }
     }
 

@@ -100,14 +100,14 @@ impl App {
     /// what's kept, it goes by the song at once (nothing to fold).
     pub(super) fn untick(&mut self, id: String, track: &Track) {
         let whole = self.lists.get(&id).is_some_and(|o| o.complete);
-        if whole && !crate::theme::anim_off() {
-            if let Some(rows) = self.lists.get(&id).map(|o| (0..o.c.tracks.len()).filter(|&i| o.c.tracks[i].id == track.id).collect::<Vec<_>>()) {
-                if !rows.is_empty() {
-                    // Fold (and settle) exactly as a page removal does.
-                    self.remove_playlist_rows(id, &rows);
-                    return;
-                }
-            }
+        if whole
+            && !crate::theme::anim_off()
+            && let Some(rows) = self.lists.get(&id).map(|o| (0..o.c.tracks.len()).filter(|&i| o.c.tracks[i].id == track.id).collect::<Vec<_>>())
+            && !rows.is_empty()
+        {
+            // Fold (and settle) exactly as a page removal does.
+            self.remove_playlist_rows(id, &rows);
+            return;
         }
         let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
             Some(c) => {
