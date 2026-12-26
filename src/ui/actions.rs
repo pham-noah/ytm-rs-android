@@ -908,12 +908,24 @@ impl App {
         }
         // Not on for a song without lyrics: now playing shows its artwork instead.
         if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.np_tab = NpTab::Art;
+            // Up next stays when it's beside them.
+            self.np_tab = if self.queue_shown() { NpTab::UpNext } else { NpTab::Art };
         } else {
             (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
         }
     }
 
+    /// Now playing is on the lyrics, and Up next can go beside them (Settings > Appearance,
+    /// with a window wide enough). `queue_open` then says whether it's there.
+    pub(super) fn queue_beside(&self) -> bool {
+        self.np_queue_beside && self.np_beside_fits && self.np_tab == NpTab::Lyrics
+    }
+
+    /// The panel now playing shows: `np_tab`, but Up next on its own while it's beside the
+    /// lyrics and the song has none. The next song's lyrics come back beside it.
+    pub(super) fn np_panel(&self) -> NpTab {
+        if self.queue_open && self.queue_beside() && self.no_lyrics() { NpTab::UpNext } else { self.np_tab }
+    }
     /// Full screen in now playing, or out of it (F).
     pub(super) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         // With a video on show, full screen is the video's, as F is on YouTube.
@@ -928,11 +940,14 @@ impl App {
 
     /// In now playing the queue is its Up next panel; elsewhere, the side panel.
     pub(super) fn queue_shown(&self) -> bool {
-        if self.np_open { self.np_tab == NpTab::UpNext } else { self.queue_open }
+        if self.np_open { self.np_tab == NpTab::UpNext || (self.queue_open && self.queue_beside()) } else { self.queue_open }
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        if self.np_open {
+        // The lyrics stay when it's beside them.
+        if self.np_open && self.queue_beside() {
+            self.queue_open = !self.queue_open;
+        } else if self.np_open {
             self.np_tab = if self.queue_shown() { NpTab::Art } else { NpTab::UpNext };
         } else {
             self.queue_open = !self.queue_open;
