@@ -2617,8 +2617,9 @@ impl App {
             if playing || self.buffering {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
-        } else if self.high_refresh && (playing || self.np_open) {
-            pace::repaint_after(ctx, pace::playback_gap(true, false));
+        } else if playing && self.high_refresh {
+            let still = !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx);
+            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
         } else if self.np_open && playing && !self.mini.busy() {
             pace::repaint_after(ctx, Duration::from_millis(33));
         } else if playing && widgets::equalizer_shown(ctx) {
