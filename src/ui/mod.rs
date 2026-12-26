@@ -575,6 +575,8 @@ pub struct App {
     skip_silence: bool,
     /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
+    /// Playback and animations run at the screen's refresh rate, not 10 to 60 fps.
+    high_refresh: bool,
     high_quality: bool,
     /// Settings › Storage › Keep played songs on disk, and the size it's kept to (GB).
     audio_cache: bool,
@@ -1547,6 +1549,7 @@ impl App {
             reactive_bg: !cfg!(target_os = "android") && get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            high_refresh: get("high_refresh").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2600,6 +2603,7 @@ impl App {
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // With "High refresh rate" on, whatever plays runs at the screen's rate instead.
         let playing = self.playing();
         if mobile::pace(self, ctx) {
         } else if self.window_hidden {
@@ -2607,6 +2611,8 @@ impl App {
             if playing || self.buffering {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
+        } else if self.high_refresh && (playing || self.np_open) {
+            pace::repaint_after(ctx, pace::playback_gap(true, false));
         } else if self.np_open && playing && !self.mini.busy() {
             pace::repaint_after(ctx, Duration::from_millis(33));
         } else if playing && widgets::equalizer_shown(ctx) {
@@ -3046,7 +3052,7 @@ impl eframe::App for App {
             self.wheel.stop();
         }
         self.autoscroll.tell(ctx);
-        frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
+        frame_pace(raw, std::mem::take(&mut self.full_rate_frame), self.high_refresh);
     }
 
     /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
@@ -3189,6 +3195,7 @@ impl eframe::App for App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("high_refresh", b(self.high_refresh));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
@@ -3268,8 +3275,8 @@ const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants
 /// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
-/// run at the screen's rate.
-fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
+/// run at the screen's rate, or "High refresh rate" is on.
+fn frame_pace(raw: &egui::RawInput, full_rate: bool, high_refresh: bool) {
     use egui::Event as E;
     struct State {
         last: Option<std::time::Instant>,
@@ -3283,7 +3290,7 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
         || geometry_changed
         || mini::moving()
         || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
+    if let Some(wait) = state.last.and_then(|l| pace::hold(high_refresh, acting, l.elapsed())) {
         std::thread::sleep(wait);
     }
     state.last = Some(std::time::Instant::now());
