@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
@@ -12,6 +13,12 @@ const RETRY: Duration = Duration::from_secs(15);
 /// Application ID from the Discord Developer Portal, for the client only: the card's
 /// types are in `discord_data.rs`, which has no use for it.
 const CLIENT_ID: &str = "1521756469433991299";
+
+/// Discord takes this many updates per `WINDOW` and drops the rest without an error: the
+/// last of many would be lost, and an older song or time stay on the card.
+const MAX_SENDS: usize = 5;
+/// Discord's 20 s, and one more for its clock starting later than ours.
+const WINDOW: Duration = Duration::from_secs(21);
 
 pub struct Discord {
     tx: Sender<Option<Card>>,
@@ -31,13 +38,25 @@ impl Discord {
     }
 }
 
+/// How long until Discord takes another update, `sent` being when the last ones went out,
+/// oldest first and at most `MAX_SENDS` of them.
+fn wait_to_send(sent: &VecDeque<Instant>, now: Instant) -> Duration {
+    match sent.front() {
+        Some(&first) if sent.len() >= MAX_SENDS => WINDOW.saturating_sub(now.saturating_duration_since(first)),
+        _ => Duration::ZERO,
+    }
+}
+
 fn run(id: &str, rx: Receiver<Option<Card>>) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut want: Option<Card> = None;
     let mut dirty = false;
     let mut next_try = Instant::now();
+    let mut sent = VecDeque::with_capacity(MAX_SENDS);
     loop {
-        match rx.recv_timeout(RETRY) {
+        // Newer states still come in while one waits its turn: the last goes out.
+        let wait = wait_to_send(&sent, Instant::now());
+        match rx.recv_timeout(if dirty && !wait.is_zero() { wait } else { RETRY }) {
             Ok(p) => {
                 // Let a burst (skip, skip, seek) settle, then send only the last state.
                 std::thread::sleep(Duration::from_millis(400));
@@ -47,7 +66,7 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if !dirty {
+        if !dirty || !wait_to_send(&sent, Instant::now()).is_zero() {
             continue;
         }
         if client.is_none() {
@@ -67,6 +86,10 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             }
         }
         let c = client.as_mut().expect("connected above");
+        if sent.len() == MAX_SENDS {
+            sent.pop_front();
+        }
+        sent.push_back(Instant::now());
         let res = match &want {
             Some(card) => c.set_activity(activity(card)),
             None => c.clear_activity(),
@@ -173,6 +196,17 @@ mod tests {
 
     const SONG_URL: &str = "https://music.youtube.com/watch?v=v1";
     const ARTIST_URL: &str = "https://music.youtube.com/channel/UC1";
+
+    #[test]
+    fn a_burst_goes_out_at_once_then_waits_for_discord() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut sent: VecDeque<_> = (0..4).map(at).collect();
+        assert_eq!(wait_to_send(&sent, at(4)), Duration::ZERO);
+        sent.push_back(at(4));
+        assert_eq!(wait_to_send(&sent, at(5)), WINDOW - Duration::from_secs(5));
+        assert_eq!(wait_to_send(&sent, start + WINDOW), Duration::ZERO);
+    }
 
     #[test]
     fn defaults_keep_the_old_card() {
