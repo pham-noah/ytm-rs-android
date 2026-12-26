@@ -20,6 +20,7 @@ mod backend;
 mod bidi;
 mod images;
 mod innertube;
+mod japanese;
 mod jsc;
 mod lyrics;
 mod model;

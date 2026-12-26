@@ -33,6 +33,7 @@ mod downloads;
 mod hotkeys;
 mod images;
 mod jam;
+mod japanese;
 mod innertube;
 mod jsc;
 mod history;
