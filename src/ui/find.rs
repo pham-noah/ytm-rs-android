@@ -352,6 +352,7 @@ fn matches_text(text: &str, words: &[&str]) -> bool {
 mod tests {
     use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
     use crate::model::{Card, Link, Target};
+    use std::sync::Arc;
 
     /// The playlist picker's search: each word anywhere in the name, case and accents aside.
     #[test]
@@ -516,10 +517,10 @@ mod tests {
         let mut tracks = songs();
         let first = f.rows(&page, &tracks).unwrap();
         let again = f.rows(&page, &tracks).unwrap();
-        assert!(std::rc::Rc::ptr_eq(&first, &again));
+        assert!(Arc::ptr_eq(&first, &again));
         // An id changed in place: the memo is made again instead of reusing the old rows.
         tracks[0].id.push_str("-remix");
-        assert!(!std::rc::Rc::ptr_eq(&first, &f.rows(&page, &tracks).unwrap()));
+        assert!(!Arc::ptr_eq(&first, &f.rows(&page, &tracks).unwrap()));
     }
 
     #[test]

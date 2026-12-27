@@ -2830,9 +2830,6 @@ fn queue_dropped_id(salt: &str) -> egui::Id {
     egui::Id::unique(("queue-dropped", salt))
 }
 
-/// Room under the last song for the pick bar.
-const PICK_BAR_ROOM: f32 = 64.0;
-
 /// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
 /// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's.
 fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {

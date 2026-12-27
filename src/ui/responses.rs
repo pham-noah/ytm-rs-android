@@ -546,7 +546,7 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, mut tracks, chips, mix, smart: false, ask } => {
+            Resp::Radio { seed, tracks, chips, mix, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;

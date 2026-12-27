@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::jam::QueueEntry as JamEntry;
-use crate::model::{Link, RadioChip, Track};
+use crate::model::{RadioChip, Track};
 
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
